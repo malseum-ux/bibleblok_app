@@ -1,4 +1,4 @@
-// BlokZip 휴대폰 앱 공용 AI 중계 — 아멘블록·이음·바이타블록·오토블록
+// BlokZip 휴대폰 앱 공용 AI 중계 — 아멘블록·이음·바이타블록·오토블록·타입블록
 // 앱 안에 DeepSeek 키를 넣지 않기 위한 서버 함수. 키는 Supabase 비밀 값에만 있다.
 // 앱마다 키를 따로 쓴다 (DEEPSEEK_KEY_AMENBLOK 등) — 앱별 사용량을 딥식 화면에서 나눠 보기 위함
 //
@@ -13,7 +13,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-const ALLOWED_APPS = new Set(['amenblok', 'amiblok', 'vitablok', 'autoblok'])
+const ALLOWED_APPS = new Set(['amenblok', 'amiblok', 'vitablok', 'autoblok', 'typeblok'])
 const MAX_TOKENS = 4000
 const MAX_INPUT_CHARS = 60000
 const WINDOW_MS = 10 * 60 * 1000
