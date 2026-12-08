@@ -359,7 +359,8 @@ class _SermonMapViewState extends State<SermonMapView> {
       final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
       final centerBox = _centerKey.currentContext?.findRenderObject() as RenderBox?;
       if (stackBox == null || centerBox == null || !stackBox.attached || !centerBox.attached) return;
-      final center = stackBox.globalToLocal(centerBox.localToGlobal(centerBox.size.center(Offset.zero)));
+      // 나무 그림처럼 제목 상자 오른쪽 가운데에서 줄기가 나간다
+      final center = stackBox.globalToLocal(centerBox.localToGlobal(centerBox.size.centerRight(Offset.zero)));
       final lines = <(Offset, Offset, Color)>[];
       for (final entry in _sides().expand((s) => s)) {
         final box = _chipKeys[entry.$1]?.currentContext?.findRenderObject() as RenderBox?;
