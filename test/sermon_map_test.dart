@@ -71,7 +71,7 @@ void main() {
   });
 
   testWidgets('오른쪽 창 [설계도] 탭: 단계 글을 넣으면 카드가 생기고 설교 파일에 저장된다', (tester) async {
-    SharedPreferences.setMockInitialValues({'bibleblok-map-layout': 'both'});
+    SharedPreferences.setMockInitialValues({'bibleblok-map-layout': 'right'});
     final (store, item) = await _setup(tester);
     await tester.tap(find.byKey(const ValueKey('right-tab-map')));
     await tester.pumpAndSettle();
@@ -101,7 +101,7 @@ void main() {
     expect(store.items['sermon']!.single.map, isNotNull);
   });
 
-  Future<SermonMap> pumpMap(WidgetTester tester, {String layout = 'both'}) async {
+  Future<SermonMap> pumpMap(WidgetTester tester, {String layout = 'right'}) async {
     SharedPreferences.setMockInitialValues({'bibleblok-map-layout': layout});
     final m = SermonMap.initial();
     final intro = m.branches[1];
@@ -145,13 +145,13 @@ void main() {
     await dragTo(tester, find.byKey(ValueKey('map-card-${b.id}')), tester.getCenter(find.byKey(ValueKey('map-gap-${identityHashCode(intro.cards)}-0'))));
     expect(intro.cards.map((c) => c.title).toList(), ['둘째 카드', '첫째 카드']);
     expect(a.children, isEmpty);
+    // 양쪽 배치는 없다
+    expect(find.byKey(const ValueKey('map-layout-both')), findsNothing);
   });
 
-  testWidgets('배치 고르기: 오른쪽으로 바꾸면 기억한다', (tester) async {
-    await pumpMap(tester);
-    final infoBefore = tester.getCenter(find.text('설교 정보')).dx;
-    final kmBefore = tester.getCenter(find.textContaining('추가 공부 주제')).dx;
-    expect(kmBefore < infoBefore, isTrue); // 양쪽: 추가 공부 주제는 왼쪽
+  testWidgets('배치 고르기: 오른쪽으로 바꾸면 기억한다 (예전 양쪽은 나무로)', (tester) async {
+    await pumpMap(tester, layout: 'both');
+    expect(find.text('설교 정보'), findsNothing); // 나무로 열림
     await tester.tap(find.byKey(const ValueKey('map-layout-right')));
     await tester.pumpAndSettle();
     final info = tester.getTopLeft(find.text('설교 정보')).dx;
@@ -275,7 +275,7 @@ void _memoTests() {
   });
 
   testWidgets('마인드맵: 제목 아래 상자에 주제·부제, 별표 없음', (tester) async {
-    for (final layout in ['tree', 'both', 'right']) {
+    for (final layout in ['tree', 'right']) {
       SharedPreferences.setMockInitialValues({'bibleblok-map-layout': layout});
       final m = SermonMap.initial();
       final theme = m.branches.firstWhere((b) => b.kind == 'bigidea');

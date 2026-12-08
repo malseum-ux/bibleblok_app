@@ -1,6 +1,6 @@
 // 설교 설계도 — 설교작성 오른쪽 창의 [설계도] 탭
 // 가운데 제목·본문, 둘레 가지(설교 정보·Big Idea·서론·본론·결론·추가 공부 주제), 가지마다 대지 한 문장과 카드(하위 가지)
-// 마인드맵 보기(나무·양쪽·오른쪽) / 메모판(개요: Enter 새 줄·Tab 한 층 아래·Shift+Tab 한 층 위), 같은 내용을 두 모양으로
+// 마인드맵 보기(나무·오른쪽) / 메모판(개요: Enter 새 줄·Tab 한 층 아래·Shift+Tab 한 층 위), 같은 내용을 두 모양으로
 // 왼쪽 단계 글을 골라 넣거나 끌어 놓기, 개요로 붙이기 · AI로 풀어 쓰기
 // 저장: 설교 파일(JSON)의 "map" 칸
 import 'dart:math' as math;
@@ -272,7 +272,7 @@ class SermonMapView extends StatefulWidget {
 
 class _SermonMapViewState extends State<SermonMapView> {
   String view = 'memo'; // memo(메모판 — 개요로 쓰고 고치기, 처음 보이는 화면) | map(마인드맵)
-  String layout = 'tree'; // tree(나무: 제목에서 오른쪽으로 뻗는 가지) | both(양쪽, 시계 방향) | right(오른쪽에 위→아래)
+  String layout = 'tree'; // tree(나무: 제목에서 오른쪽으로 뻗는 가지) | right(오른쪽에 위→아래)
   static const _layoutKey = 'bibleblok-map-layout';
   final _tc = TransformationController(); // 그림 옮기기·크게 작게
   bool _needFit = true;
@@ -296,7 +296,7 @@ class _SermonMapViewState extends State<SermonMapView> {
     PaintingBinding.instance.systemFonts.addListener(_onFonts);
     SharedPreferences.getInstance().then((p) {
       final v = p.getString(_layoutKey);
-      if (mounted && (v == 'tree' || v == 'both' || v == 'right') && v != layout) {
+      if (mounted && (v == 'tree' || v == 'right') && v != layout) {
         setState(() {
           layout = v!;
           _needFit = true;
@@ -376,16 +376,14 @@ class _SermonMapViewState extends State<SermonMapView> {
     });
   }
 
-  /// 시계 방향: 오른쪽 위→아래(설교 정보·Big Idea·서론·본론…), 왼쪽 아래→위(나머지)
+  /// 오른쪽 배치: 위→아래 설교 순서 (설교 정보·서론·본론…)
   List<List<(String, Color)>> _sides() {
     final all = <(String, Color)>[
       ('info', _infoColor),
       for (final b in map.ordered)
         if (b.kind != 'bigidea') (b.id, branchColor(map, b)), // 주제·부제는 제목 아래 상자에
     ];
-    if (layout == 'right') return [all, const []]; // 오른쪽: 위→아래 설교 순서
-    final rightCount = (all.length / 2).ceil();
-    return [all.sublist(0, rightCount), all.sublist(rightCount).reversed.toList()];
+    return [all, const []];
   }
 
   // ── 고치기 창 ──
@@ -683,11 +681,6 @@ class _SermonMapViewState extends State<SermonMapView> {
                     child: _segBox(c, ko ? '나무' : 'Tree', layout == 'tree'),
                   ),
                   InkWell(
-                    key: const ValueKey('map-layout-both'),
-                    onTap: () => _setLayout('both'),
-                    child: _segBox(c, ko ? '양쪽' : 'Both sides', layout == 'both'),
-                  ),
-                  InkWell(
                     key: const ValueKey('map-layout-right'),
                     onTap: () => _setLayout('right'),
                     child: _segBox(c, ko ? '오른쪽' : 'Right', layout == 'right'),
@@ -758,19 +751,11 @@ class _SermonMapViewState extends State<SermonMapView> {
         ? _treeContent(c)
         : Stack(key: _stackKey, children: [
       Positioned.fill(child: CustomPaint(painter: _LinePainter(_lines))),
-      layout == 'right'
-          ? Row(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-              centerNode,
-              const SizedBox(width: 60),
-              SizedBox(width: 430, child: column(sides[0], false)),
-            ])
-          : Row(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
-              SizedBox(width: 380, child: column(sides[1], true)),
-              const SizedBox(width: 40),
-              centerNode,
-              const SizedBox(width: 40),
-              SizedBox(width: 380, child: column(sides[0], false)),
-            ]),
+      Row(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+        centerNode,
+        const SizedBox(width: 60),
+        SizedBox(width: 430, child: column(sides[0], false)),
+      ]),
     ]);
     Widget zoomBtn(String key, IconData icon, String tip, VoidCallback onTap) => Tooltip(
           message: tip,
@@ -990,10 +975,10 @@ class _SermonMapViewState extends State<SermonMapView> {
   final Map<String, TextEditingController> _ctrls = {};
   final Map<String, FocusNode> _focus = {};
   final Set<String> _collapsed = {}; // 접은 가지·카드 (메모판과 나무 그림이 함께 쓴다)
-  String? _cur;
+  String? _cur; // 메모판에서 지금 고른 줄 (가지 id 또는 카드 id)
   String? _hover; // 마우스가 올라간 메모판 줄
   (String, String)? _dropHint; // 끌어 놓을 줄과 자리(before·after·child)
-  final Map<String, GlobalKey> _rowKeys = {}; // 메모판에서 지금 고른 줄 (가지 id 또는 카드 id)
+  final Map<String, GlobalKey> _rowKeys = {};
 
   List<_MemoRow> _rows() {
     final out = <_MemoRow>[];
