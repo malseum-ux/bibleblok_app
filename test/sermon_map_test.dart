@@ -71,6 +71,7 @@ void main() {
   });
 
   testWidgets('오른쪽 창 [설계도] 탭: 단계 글을 넣으면 카드가 생기고 설교 파일에 저장된다', (tester) async {
+    SharedPreferences.setMockInitialValues({'bibleblok-map-layout': 'both'});
     final (store, item) = await _setup(tester);
     await tester.tap(find.byKey(const ValueKey('right-tab-map')));
     await tester.pumpAndSettle();
@@ -87,10 +88,10 @@ void main() {
     expect(item.map, isNotNull);
     final saved = SermonMap.fromJson(item.map);
     expect(saved.branches.firstWhere((b) => b.kind == 'intro').cards.single.source, '1단계 서사적 해설');
-    // 순서 보기
-    await tester.tap(find.text('순서 보기'));
+    // 메모판 — 같은 카드가 한 줄로
+    await tester.tap(find.text('메모판'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('1.1 다윗 가정의 비극.'), findsOneWidget);
+    expect(find.text('다윗 가정의 비극.'), findsOneWidget);
     // 개요로 붙이기 → 초안 탭으로 가서 초안 끝에 들어간다
     await tester.tap(find.text('개요로 붙이기'));
     await tester.pump(const Duration(milliseconds: 600));
@@ -100,8 +101,8 @@ void main() {
     expect(store.items['sermon']!.single.map, isNotNull);
   });
 
-  Future<SermonMap> pumpMap(WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({});
+  Future<SermonMap> pumpMap(WidgetTester tester, {String layout = 'both'}) async {
+    SharedPreferences.setMockInitialValues({'bibleblok-map-layout': layout});
     final m = SermonMap.initial();
     final intro = m.branches[1];
     intro.cards.addAll([MapCard(title: '첫째 카드', source: '직접'), MapCard(title: '둘째 카드', source: '직접')]);
@@ -174,5 +175,130 @@ void main() {
     await tester.pumpAndSettle();
     expect(concl.cards.single.title, '복사한 글입니다.');
     expect(concl.cards.single.source, '붙여넣기');
+  });
+
+  _memoTests();
+}
+
+// ── 메모판(개요)·나무 그림 ──
+
+Future<SermonMap> _pumpMemo(WidgetTester tester, {String view = 'memo'}) async {
+  SharedPreferences.setMockInitialValues({'bibleblok-map-layout': 'tree'});
+  final m = SermonMap.initial();
+  tester.view.physicalSize = const Size(1400, 1000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(MaterialApp(
+    theme: buildTheme(Brightness.light),
+    home: Scaffold(
+      body: SermonMapView(map: m, lang: 'ko', title: '야곱의 사랑', passage: '창 29:1-20', onChanged: (_) {}, onPasteOutline: () {}, onAiWrite: (_, _) {}),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  if (view == 'memo') {
+    await tester.tap(find.text('메모판'));
+    await tester.pumpAndSettle();
+  }
+  return m;
+}
+
+Future<void> _type(WidgetTester tester, String text) async {
+  final f = FocusManager.instance.primaryFocus!;
+  final field = find.byWidgetPredicate((w) => w is EditableText && w.focusNode == f);
+  await tester.enterText(field, text);
+  await tester.pump();
+}
+
+void _memoTests() {
+  testWidgets('메모판: Enter 새 줄 · Tab 한 층 아래 · Shift+Tab 한 층 위 · 빈 줄 ⌫ 지우기', (tester) async {
+    final m = await _pumpMemo(tester);
+    final intro = m.branches.firstWhere((b) => b.kind == 'intro');
+    // 서론 줄에서 Enter → 서론 첫 줄
+    await tester.tap(find.byKey(ValueKey('memo-line-${intro.id}')));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await _type(tester, '우리는 서로 사랑합시다');
+    expect(intro.cards.single.title, '우리는 서로 사랑합시다');
+    // Enter → 같은 층 새 줄
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await _type(tester, '그래도 사랑합시다');
+    expect(intro.cards.map((c) => c.title).toList(), ['우리는 서로 사랑합시다', '그래도 사랑합시다']);
+    // Tab → 앞 줄의 하위로
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(intro.cards.length, 1);
+    expect(intro.cards.first.children.single.title, '그래도 사랑합시다');
+    // Shift+Tab → 다시 위층으로
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shift);
+    await tester.pumpAndSettle();
+    expect(intro.cards.length, 2);
+    // 빈 줄을 만들고 ⌫ → 지워진다
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(intro.cards.length, 3);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+    expect(intro.cards.length, 2);
+    // 아래 단추줄: 하위 줄 · 아래로
+    await tester.tap(find.byKey(const ValueKey('memo-act-child')));
+    await tester.pumpAndSettle();
+    await _type(tester, '너무나 소중합니다');
+    expect(intro.cards[1].children.single.title, '너무나 소중합니다');
+    // 개요에도 그대로
+    expect(m.outline(true), contains('1.2.1 너무나 소중합니다'));
+  });
+
+  testWidgets('메모판 줄 위로·아래로: 가지 끝이면 옆 가지로, 접기', (tester) async {
+    final m = await _pumpMemo(tester);
+    final intro = m.branches.firstWhere((b) => b.kind == 'intro');
+    final body1 = m.ordered.firstWhere((b) => b.kind == 'body');
+    intro.cards.add(MapCard(title: '첫째'));
+    intro.cards.first.children.add(MapCard(title: '첫째 아래'));
+    await tester.tap(find.byKey(const ValueKey('memo-act-new')).hitTestable().first, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    // 다시 그리기
+    await tester.tap(find.text('마인드맵'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('메모판'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('memo-line-${intro.cards.first.id}')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('memo-act-down')));
+    await tester.pumpAndSettle();
+    expect(intro.cards, isEmpty);
+    expect(body1.cards.first.title, '첫째');
+    // 접기 → 아래 줄이 안 보인다
+    expect(find.byKey(ValueKey('memo-line-${body1.cards.first.children.first.id}')), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('memo-fold-${body1.cards.first.id}')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('memo-line-${body1.cards.first.children.first.id}')), findsNothing);
+  });
+
+  testWidgets('나무 그림: 메모판 내용이 가지로, 동그라미로 접기, 배율 표시', (tester) async {
+    SharedPreferences.setMockInitialValues({'bibleblok-map-layout': 'tree'});
+    final m = SermonMap.initial();
+    final body1 = m.ordered.firstWhere((b) => b.kind == 'body');
+    final love = MapCard(title: '우리들의 사랑은', children: [MapCard(title: '너무나 소중합니다'), MapCard(title: '정말 사랑합시다')]);
+    body1.cards.addAll([MapCard(title: '야곱이 어찌어찌해서'), love]);
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.light),
+      home: Scaffold(body: SermonMapView(map: m, lang: 'ko', title: '야곱의 사랑', onChanged: (_) {}, onPasteOutline: () {}, onAiWrite: (_, _) {})),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('야곱의 사랑'), findsOneWidget);
+    expect(find.text('너무나 소중합니다'), findsOneWidget);
+    expect(find.textContaining('%'), findsOneWidget);
+    // 하위 가지는 윗가지보다 오른쪽
+    expect(tester.getTopLeft(find.text('너무나 소중합니다')).dx > tester.getTopLeft(find.text('우리들의 사랑은')).dx, isTrue);
+    await tester.tap(find.byKey(ValueKey('map-fold-${love.id}')));
+    await tester.pumpAndSettle();
+    expect(find.text('너무나 소중합니다'), findsNothing);
   });
 }

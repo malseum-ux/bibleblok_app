@@ -1,6 +1,7 @@
 // 설교 설계도 — 설교작성 오른쪽 창의 [설계도] 탭
 // 가운데 제목·본문, 둘레 가지(설교 정보·Big Idea·서론·본론·결론·추가 공부 주제), 가지마다 대지 한 문장과 카드(하위 가지)
-// 마인드맵 보기 / 순서 보기, 왼쪽 단계 글을 골라 넣거나 끌어 놓기, 개요로 붙이기 · AI로 풀어 쓰기
+// 마인드맵 보기(나무·양쪽·오른쪽) / 메모판(개요: Enter 새 줄·Tab 한 층 아래·Shift+Tab 한 층 위), 같은 내용을 두 모양으로
+// 왼쪽 단계 글을 골라 넣거나 끌어 놓기, 개요로 붙이기 · AI로 풀어 쓰기
 // 저장: 설교 파일(JSON)의 "map" 칸
 import 'dart:math' as math;
 
@@ -265,8 +266,8 @@ class SermonMapView extends StatefulWidget {
 }
 
 class _SermonMapViewState extends State<SermonMapView> {
-  String view = 'map'; // map | order
-  String layout = 'both'; // both(양쪽, 시계 방향) | right(오른쪽에 위→아래)
+  String view = 'map'; // map(마인드맵) | memo(메모판 — 개요로 쓰고 고치기)
+  String layout = 'tree'; // tree(나무: 제목에서 오른쪽으로 뻗는 가지) | both(양쪽, 시계 방향) | right(오른쪽에 위→아래)
   static const _layoutKey = 'bibleblok-map-layout';
   final _tc = TransformationController(); // 그림 옮기기·크게 작게
   bool _needFit = true;
@@ -279,12 +280,18 @@ class _SermonMapViewState extends State<SermonMapView> {
   bool get ko => widget.lang != 'en';
   SermonMap get map => widget.map;
 
+  /// 글꼴(웹은 한글 글꼴을 나중에 받는다)이 바뀌면 나무 그림의 글 폭을 다시 잰다
+  void _onFonts() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    PaintingBinding.instance.systemFonts.addListener(_onFonts);
     SharedPreferences.getInstance().then((p) {
       final v = p.getString(_layoutKey);
-      if (mounted && (v == 'both' || v == 'right') && v != layout) {
+      if (mounted && (v == 'tree' || v == 'both' || v == 'right') && v != layout) {
         setState(() {
           layout = v!;
           _needFit = true;
@@ -295,7 +302,14 @@ class _SermonMapViewState extends State<SermonMapView> {
 
   @override
   void dispose() {
+    PaintingBinding.instance.systemFonts.removeListener(_onFonts);
     _tc.dispose();
+    for (final c in _ctrls.values) {
+      c.dispose();
+    }
+    for (final f in _focus.values) {
+      f.dispose();
+    }
     super.dispose();
   }
 
@@ -336,7 +350,7 @@ class _SermonMapViewState extends State<SermonMapView> {
   /// 가운데 → 가지 선을 그리기 위해 자리를 잰다 (그린 뒤에)
   void _measure() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || view != 'map') return;
+      if (!mounted || view != 'map' || layout == 'tree') return;
       final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
       final centerBox = _centerKey.currentContext?.findRenderObject() as RenderBox?;
       if (stackBox == null || centerBox == null || !stackBox.attached || !centerBox.attached) return;
@@ -644,7 +658,7 @@ class _SermonMapViewState extends State<SermonMapView> {
             Container(
               padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(border: Border.all(color: c.border), borderRadius: BorderRadius.circular(7)),
-              child: Row(children: [seg('map', ko ? '마인드맵' : 'Mind map'), seg('order', ko ? '순서 보기' : 'Outline')]),
+              child: Row(children: [seg('map', ko ? '마인드맵' : 'Mind map'), seg('memo', ko ? '메모판' : 'Outline')]),
             ),
             if (view == 'map') ...[
               const SizedBox(width: 6),
@@ -652,6 +666,11 @@ class _SermonMapViewState extends State<SermonMapView> {
                 padding: const EdgeInsets.all(2),
                 decoration: BoxDecoration(border: Border.all(color: c.border), borderRadius: BorderRadius.circular(7)),
                 child: Row(children: [
+                  InkWell(
+                    key: const ValueKey('map-layout-tree'),
+                    onTap: () => _setLayout('tree'),
+                    child: _segBox(c, ko ? '나무' : 'Tree', layout == 'tree'),
+                  ),
                   InkWell(
                     key: const ValueKey('map-layout-both'),
                     onTap: () => _setLayout('both'),
@@ -672,7 +691,7 @@ class _SermonMapViewState extends State<SermonMapView> {
           ]),
         ),
       ),
-      Expanded(child: view == 'map' ? _mindMap(c) : _orderView(c)),
+      Expanded(child: view == 'map' ? _mindMap(c) : _memoView(c)),
     ]);
   }
 
@@ -711,7 +730,9 @@ class _SermonMapViewState extends State<SermonMapView> {
         ],
       ]),
     );
-    final content = Stack(key: _stackKey, children: [
+    final content = layout == 'tree'
+        ? _treeContent(c)
+        : Stack(key: _stackKey, children: [
       Positioned.fill(child: CustomPaint(painter: _LinePainter(_lines))),
       layout == 'right'
           ? Row(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
@@ -768,6 +789,11 @@ class _SermonMapViewState extends State<SermonMapView> {
             zoomBtn('map-fit', Icons.fit_screen_outlined, ko ? '전체 보기' : 'Fit', _fit),
             const SizedBox(width: 4),
             zoomBtn('map-zoom-in', Icons.add, ko ? '크게' : 'Zoom in', () => _zoom(1.2)),
+            const SizedBox(width: 6),
+            ValueListenableBuilder<Matrix4>(
+              valueListenable: _tc,
+              builder: (_, m, _) => Text('${(m.getMaxScaleOnAxis() * 100).round()}%', style: TextStyle(fontSize: 11.5, color: c.textMuted)),
+            ),
           ]),
         ),
       ]);
@@ -934,65 +960,597 @@ class _SermonMapViewState extends State<SermonMapView> {
     ]);
   }
 
-  // 순서 보기
-  Widget _orderView(AppColors c) {
-    Widget cards(List<MapCard> list, String prefix, Color color, double indent) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (var i = 0; i < list.length; i++) ...[
-            InkWell(
-              onTap: () => _openCard(list[i]),
-              child: Container(
-                margin: EdgeInsets.only(left: indent, top: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(border: Border(left: BorderSide(color: color, width: 2.5))),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('$prefix.${i + 1} ${list[i].title}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text)),
-                  if (list[i].source.isNotEmpty) Text(list[i].source, style: TextStyle(fontSize: 11, color: c.textMuted)),
-                  if (list[i].text.trim().isNotEmpty && list[i].text.trim() != list[i].title.trim())
-                    Padding(padding: const EdgeInsets.only(top: 3), child: Text(list[i].text.trim(), style: TextStyle(fontSize: 12.5, height: 1.6, color: c.text))),
-                ]),
-              ),
-            ),
-            if (list[i].children.isNotEmpty) cards(list[i].children, '$prefix.${i + 1}', color, indent + 16),
+  // ── 메모판 (개요) — 마인드맵과 같은 내용을 줄로 쓰고 고친다 ─────────────────
+  //   Enter 새 줄 · Tab 한 층 아래 · Shift+Tab 한 층 위 · 빈 줄에서 ⌫ 지우기 · ↑↓ 줄 옮겨 가기
+
+  final Map<String, TextEditingController> _ctrls = {};
+  final Map<String, FocusNode> _focus = {};
+  final Set<String> _collapsed = {}; // 접은 가지·카드 (메모판과 나무 그림이 함께 쓴다)
+  String? _cur; // 메모판에서 지금 고른 줄 (가지 id 또는 카드 id)
+
+  List<_MemoRow> _rows() {
+    final out = <_MemoRow>[];
+    void walk(List<MapCard> list, MapBranch b, int depth) {
+      for (final card in list) {
+        out.add(_MemoRow(b, card, depth));
+        if (!_collapsed.contains(card.id)) walk(card.children, b, depth + 1);
+      }
+    }
+
+    for (final b in map.ordered) {
+      out.add(_MemoRow(b, null, 0));
+      if (!_collapsed.contains(b.id)) walk(b.cards, b, 1);
+    }
+    return out;
+  }
+
+  /// 카드가 든 가지
+  MapBranch? _ownerOf(String id) {
+    bool has(List<MapCard> l) => l.any((c) => c.id == id || has(c.children));
+    return map.branches.where((b) => has(b.cards)).firstOrNull;
+  }
+
+  /// 이 카드를 품은 윗카드 자리 (가지 바로 아래면 null)
+  (List<MapCard>, int)? _parentOf(String id) {
+    (List<MapCard>, int)? walk(List<MapCard> list) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].children.any((c) => c.id == id)) return (list, i);
+        final r = walk(list[i].children);
+        if (r != null) return r;
+      }
+      return null;
+    }
+
+    for (final b in map.branches) {
+      final r = walk(b.cards);
+      if (r != null) return r;
+    }
+    return null;
+  }
+
+  FocusNode _focusFor(String id) => _focus.putIfAbsent(id, () {
+        final f = FocusNode(debugLabel: 'memo-$id');
+        f.onKeyEvent = (_, e) => _onMemoKey(id, e);
+        f.addListener(() {
+          if (f.hasFocus && _cur != id && mounted) setState(() => _cur = id);
+        });
+        return f;
+      });
+
+  /// 지운 줄의 입력칸 도구는 그림이 바뀐 뒤에 버린다
+  void _forget(String id) {
+    final c = _ctrls.remove(id), f = _focus.remove(id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      c?.dispose();
+      f?.dispose();
+    });
+  }
+
+  void _focusLater(String id) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focusFor(id).requestFocus();
+      final c = _ctrls[id];
+      if (c != null) c.selection = TextSelection.collapsed(offset: c.text.length);
+    });
+  }
+
+  void _setLine(String id, String v) {
+    final b = map.branch(id);
+    if (b != null) {
+      b.thesis = v;
+    } else {
+      final at = map.locate(id);
+      if (at == null) return;
+      final card = at.$1[at.$2];
+      // 짧은 글로 만든 카드는 본문도 함께 (제목과 본문이 같은 카드)
+      if (card.text.trim() == card.title.trim()) card.text = v;
+      card.title = v;
+    }
+    widget.onChanged(map);
+  }
+
+  KeyEventResult _onMemoKey(String id, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final ctrl = _ctrls[id];
+    if (ctrl != null && ctrl.value.composing.isValid) return KeyEventResult.ignored; // 한글 조합 중에는 그대로
+    final kb = HardwareKeyboard.instance;
+    final k = e.logicalKey;
+    final down = e is KeyDownEvent;
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      if (down) _newLine(id);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.tab) {
+      if (down) kb.isShiftPressed ? _outdent(id) : _indent(id);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.backspace && down && (ctrl?.text.isEmpty ?? false) && map.branch(id) == null) {
+      final at = map.locate(id);
+      if (at != null && at.$1[at.$2].children.isEmpty) {
+        _deleteLine(id);
+        return KeyEventResult.handled;
+      }
+    }
+    if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
+      final dir = k == LogicalKeyboardKey.arrowUp ? -1 : 1;
+      if (kb.isAltPressed) {
+        if (down) _move(id, dir);
+      } else {
+        _moveFocus(id, dir);
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _moveFocus(String id, int dir) {
+    final rows = _rows();
+    final i = rows.indexWhere((r) => r.id == id) + dir;
+    if (i >= 0 && i < rows.length) _focusFor(rows[i].id).requestFocus();
+  }
+
+  /// 아래에 새 줄 (가지 줄이면 그 가지의 맨 앞, 펼친 하위가 있으면 하위의 맨 앞)
+  void _newLine(String id) {
+    final card = MapCard(title: '');
+    final b = map.branch(id);
+    if (b != null) {
+      b.cards.insert(0, card);
+      _collapsed.remove(b.id);
+    } else {
+      final at = map.locate(id);
+      if (at == null) return;
+      final cur = at.$1[at.$2];
+      if (cur.children.isNotEmpty && !_collapsed.contains(cur.id)) {
+        cur.children.insert(0, card);
+      } else {
+        at.$1.insert(at.$2 + 1, card);
+      }
+    }
+    _cur = card.id;
+    changed();
+    _focusLater(card.id);
+  }
+
+  /// 하위 줄 (맨 끝에)
+  void _addChild(String id) {
+    final card = MapCard(title: '');
+    final b = map.branch(id);
+    if (b != null) {
+      b.cards.add(card);
+    } else {
+      final at = map.locate(id);
+      if (at == null) return;
+      at.$1[at.$2].children.add(card);
+    }
+    _collapsed.remove(id);
+    _cur = card.id;
+    changed();
+    _focusLater(card.id);
+  }
+
+  /// 한 층 아래로 — 바로 위 줄의 하위 맨 끝으로
+  void _indent(String id) {
+    final at = map.locate(id);
+    if (at == null || at.$2 == 0) return;
+    final (list, i) = at;
+    final card = list.removeAt(i);
+    final prev = list[i - 1];
+    prev.children.add(card);
+    _collapsed.remove(prev.id);
+    changed();
+    _focusLater(id);
+  }
+
+  /// 한 층 위로 — 윗카드 바로 다음 자리로 (가지 바로 아래 줄은 더 올라갈 곳이 없다)
+  void _outdent(String id) {
+    final parent = _parentOf(id);
+    final at = map.locate(id);
+    if (parent == null || at == null) return;
+    final card = at.$1.removeAt(at.$2);
+    parent.$1.insert(parent.$2 + 1, card);
+    changed();
+    _focusLater(id);
+  }
+
+  /// 위로·아래로 — 가지의 첫 줄·끝 줄이면 앞·뒤 가지로 넘어간다
+  void _move(String id, int dir) {
+    if (map.branch(id) != null) return;
+    final at = map.locate(id);
+    if (at == null) return;
+    final (list, i) = at;
+    final j = i + dir;
+    if (j >= 0 && j < list.length) {
+      list.insert(j, list.removeAt(i));
+    } else if (_parentOf(id) == null) {
+      final owner = _ownerOf(id);
+      final ord = map.ordered;
+      final k = owner == null ? -1 : ord.indexOf(owner) + dir;
+      if (k < 0 || k >= ord.length) return;
+      final card = list.removeAt(i);
+      dir < 0 ? ord[k].cards.add(card) : ord[k].cards.insert(0, card);
+      _collapsed.remove(ord[k].id);
+    } else {
+      return;
+    }
+    changed();
+    _focusLater(id);
+  }
+
+  void _toggleFold(String id) => setState(() => _collapsed.contains(id) ? _collapsed.remove(id) : _collapsed.add(id));
+
+  Future<void> _deleteLine(String id, {bool ask = false}) async {
+    if (map.branch(id) != null) return;
+    final at = map.locate(id);
+    if (at == null) return;
+    final card = at.$1[at.$2];
+    if (ask && card.children.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(ko ? '이 줄을 지우면 아래 줄 ${card.children.length}개도 함께 지워집니다.' : 'Delete this line and its sub-lines?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ko ? '취소' : 'Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ko ? '지우기' : 'Delete')),
           ],
-        ]);
-    return ListView(padding: const EdgeInsets.all(20), children: [
-      Text(widget.title?.trim().isNotEmpty == true ? widget.title! : (ko ? '설교 제목' : 'Sermon title'),
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.textHeading)),
-      if (widget.passage?.isNotEmpty == true) Text(widget.passage!, style: TextStyle(fontSize: 13, color: c.textMuted)),
-      const SizedBox(height: 12),
-      for (final b in map.ordered)
-        Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: branchColor(map, b), width: 4), top: BorderSide(color: c.border), right: BorderSide(color: c.border), bottom: BorderSide(color: c.border)),
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(
-                child: Text('${map.numberOf(b) != null ? '${map.numberOf(b)}. ' : ''}${map.nameOf(b, ko)}',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: branchColor(map, b))),
-              ),
-              TextButton(onPressed: () => _pasteCard(b.cards), child: Text(ko ? '붙여넣기' : 'Paste', style: const TextStyle(fontSize: 12))),
-              TextButton(onPressed: () => _writeCard(b.cards), child: Text(ko ? '+ 직접 쓰기' : '+ Write', style: const TextStyle(fontSize: 12))),
-            ]),
-            InkWell(
-              onTap: () => _editThesis(b),
-              child: Container(
-                margin: const EdgeInsets.only(top: 4),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(border: Border.all(color: c.border), borderRadius: BorderRadius.circular(5)),
-                child: Text(
-                  b.thesis.trim().isNotEmpty ? b.thesis : (ko ? '대지 — 이 가지에서 말할 한 문장' : 'Main sentence'),
-                  style: TextStyle(fontSize: 13, color: b.thesis.trim().isNotEmpty ? c.text : c.textMuted),
-                ),
-              ),
-            ),
-            cards(b.cards, '${map.numberOf(b) ?? '•'}', branchColor(map, b), 0),
-          ]),
         ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    final rows = _rows();
+    final idx = rows.indexWhere((r) => r.id == id);
+    final prevId = idx > 0 ? rows[idx - 1].id : null;
+    map.removeCard(id);
+    _forget(id);
+    _cur = prevId;
+    changed();
+    if (prevId != null) _focusLater(prevId);
+  }
+
+  Widget _memoView(AppColors c) {
+    final rows = _rows();
+    final cur = _cur != null && (map.branch(_cur!) != null || map.locate(_cur!) != null) ? _cur : null;
+    final isCard = cur != null && map.branch(cur) == null;
+    final at = isCard ? map.locate(cur) : null;
+    Widget act(IconData icon, String tip, String key, VoidCallback? onTap) => Tooltip(
+          message: tip,
+          child: IconButton(
+            key: ValueKey(key),
+            onPressed: onTap,
+            icon: Icon(icon, size: 20),
+            color: c.text,
+            disabledColor: c.textMuted.withValues(alpha: 0.4),
+            visualDensity: VisualDensity.compact,
+          ),
+        );
+    final bar = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: c.bg,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: c.border),
+        boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 10, offset: Offset(0, 2))],
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        act(Icons.playlist_add, ko ? '새 줄 (Enter)' : 'New line (Enter)', 'memo-act-new', cur == null ? null : () => _newLine(cur)),
+        act(Icons.subdirectory_arrow_right, ko ? '하위 줄' : 'Sub-line', 'memo-act-child', cur == null ? null : () => _addChild(cur)),
+        act(Icons.format_indent_decrease, ko ? '한 층 위로 (Shift+Tab)' : 'Outdent (Shift+Tab)', 'memo-act-outdent',
+            isCard && _parentOf(cur) != null ? () => _outdent(cur) : null),
+        act(Icons.arrow_upward, ko ? '위로 (Alt+↑)' : 'Move up', 'memo-act-up', isCard ? () => _move(cur, -1) : null),
+        act(Icons.arrow_downward, ko ? '아래로 (Alt+↓)' : 'Move down', 'memo-act-down', isCard ? () => _move(cur, 1) : null),
+        act(Icons.unfold_less, ko ? '접기·펴기' : 'Fold', 'memo-act-fold', cur == null ? null : () => _toggleFold(cur)),
+        act(Icons.delete_outline, ko ? '지우기' : 'Delete', 'memo-act-delete', isCard ? () => _deleteLine(cur, ask: true) : null),
+        act(Icons.sticky_note_2_outlined, ko ? '메모 (자세한 글)' : 'Note', 'memo-act-note', cur == null
+            ? null
+            : () => isCard && at != null ? _openCard(at.$1[at.$2]) : _editThesis(map.branch(cur)!)),
+      ]),
+    );
+    return Stack(children: [
+      ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 90), children: [
+        Text(widget.title?.trim().isNotEmpty == true ? widget.title! : (ko ? '설교 제목' : 'Sermon title'),
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.textHeading)),
+        if (widget.passage?.isNotEmpty == true) Text(widget.passage!, style: TextStyle(fontSize: 13, color: c.textMuted)),
+        const SizedBox(height: 10),
+        for (final r in rows) _memoLine(c, r),
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Text(ko ? 'Enter 새 줄 · Tab 한 층 아래 · Shift+Tab 한 층 위 · 빈 줄에서 ⌫ 지우기 · 왼쪽 글을 줄 위에 끌어 놓으면 그 아래로' : 'Enter new line · Tab indent · Shift+Tab outdent',
+              style: TextStyle(fontSize: 11, color: c.textMuted)),
+        ),
+      ]),
+      Positioned(left: 0, right: 0, bottom: 14, child: Center(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: bar))),
     ]);
   }
+
+  Widget _memoLine(AppColors c, _MemoRow r) {
+    final id = r.id;
+    final b = r.branch;
+    final card = r.card;
+    final color = branchColor(map, b);
+    final isBranch = card == null;
+    final hasKids = isBranch ? b.cards.isNotEmpty : card.children.isNotEmpty;
+    final folded = _collapsed.contains(id);
+    final text = isBranch ? b.thesis : card.title;
+    final ctrl = _ctrls.putIfAbsent(id, () => TextEditingController(text: text));
+    final focus = _focusFor(id);
+    if (!focus.hasFocus && ctrl.text != text) ctrl.text = text;
+    final n = isBranch ? map.numberOf(b) : null;
+    final lead = hasKids
+        ? InkWell(
+            key: ValueKey('memo-fold-$id'),
+            onTap: () => _toggleFold(id),
+            child: Icon(folded ? Icons.chevron_right : Icons.expand_more, size: 18, color: color),
+          )
+        : SizedBox(
+            width: 18,
+            child: Center(child: Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle))),
+          );
+    final field = TextField(
+      key: ValueKey('memo-line-$id'),
+      controller: ctrl,
+      focusNode: focus,
+      onChanged: (v) => _setLine(id, v),
+      onEditingComplete: () {}, // Enter 는 새 줄로 — 칸에서 나가지 않게
+      style: TextStyle(fontSize: 13.5, height: 1.3, color: c.text, fontWeight: isBranch ? FontWeight.w600 : FontWeight.w400),
+      decoration: InputDecoration(
+        isDense: true,
+        border: InputBorder.none,
+        contentPadding: const EdgeInsets.symmetric(vertical: 7),
+        hintText: isBranch
+            ? (b.kind == 'bigidea' ? (ko ? '이 설교의 단 하나의 생각' : 'The one idea') : (ko ? '대지 한 문장' : 'Main sentence'))
+            : (ko ? '내용' : 'Text'),
+        hintStyle: TextStyle(fontSize: 13, color: c.textMuted.withValues(alpha: 0.6)),
+      ),
+    );
+    final hasNote = !isBranch && card.text.trim().isNotEmpty && card.text.trim() != card.title.trim();
+    final row = Container(
+      padding: EdgeInsets.only(left: 2 + (r.depth * 22.0), right: 4, top: isBranch ? 6 : 0),
+      decoration: BoxDecoration(color: _cur == id ? c.accentLight.withValues(alpha: 0.5) : null, borderRadius: BorderRadius.circular(5)),
+      child: Row(children: [
+        lead,
+        const SizedBox(width: 6),
+        if (isBranch) ...[
+          Text('${n != null ? '$n ' : (b.kind == 'bigidea' ? '★ ' : '')}${map.nameOf(b, ko)}',
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: color)),
+          const SizedBox(width: 10),
+        ],
+        Expanded(child: field),
+        if (!isBranch && card.source.isNotEmpty)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 120),
+            child: Text(card.source, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: c.textMuted)),
+          ),
+        if (hasNote)
+          IconButton(
+            key: ValueKey('memo-note-$id'),
+            tooltip: ko ? '메모 보기' : 'Note',
+            onPressed: () => _openCard(card),
+            icon: Icon(Icons.sticky_note_2_outlined, size: 15, color: c.textMuted),
+            visualDensity: VisualDensity.compact,
+          ),
+      ]),
+    );
+    // 왼쪽 글·카드를 줄 위에 놓으면 그 아래(하위)로
+    return DragTarget<Object>(
+      onWillAcceptWithDetails: (d) => d.data is MapTextDrag || (d.data is _CardDrag && (d.data as _CardDrag).cardId != id),
+      onAcceptWithDetails: (d) {
+        _collapsed.remove(id);
+        isBranch ? _insertAt(b.cards, b.cards.length, d.data) : _insertAt(card.children, card.children.length, d.data);
+      },
+      builder: (context, cand, _) => Container(
+        decoration: cand.isNotEmpty ? BoxDecoration(border: Border.all(color: _dropGreen, width: 2), borderRadius: BorderRadius.circular(5)) : null,
+        child: row,
+      ),
+    );
+  }
+
+  // ── 나무 그림 — 제목에서 오른쪽으로 뻗는 가지 (메모판의 내용 그대로) ─────────
+
+  Widget _treeContent(AppColors c) {
+    const rowH = 40.0, gapX = 50.0, cardMaxW = 260.0, branchMaxW = 230.0;
+    final cardStyle = TextStyle(fontSize: 13, color: c.text);
+    const branchStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w700);
+    double textW(String t, TextStyle st, double maxW) =>
+        (TextPainter(text: TextSpan(text: t, style: DefaultTextStyle.of(context).style.merge(st)), maxLines: 1, ellipsis: '…', textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context))
+              ..layout(maxWidth: maxW))
+            .width +
+        2;
+    final nodes = <Widget>[];
+    final dots = <Widget>[];
+    final lines = <(Offset, Offset, Color)>[];
+    var right = 0.0;
+
+    Widget dot(String id, double x, double y, Color color, bool folded) => Positioned(
+          left: x,
+          top: y - 5,
+          child: GestureDetector(
+            key: ValueKey('map-fold-$id'),
+            onTap: () => _toggleFold(id),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(color: folded ? color : c.bg, shape: BoxShape.circle, border: Border.all(color: color, width: 1.6)),
+              ),
+            ),
+          ),
+        );
+
+    // 카드 하나 자리 잡기 → (차지한 높이, 밑줄 높이)
+    (double, double) placeCard(MapCard card, double x, double top, Color color) {
+      final label = card.title.trim().isEmpty ? (ko ? '(빈 줄)' : '(empty)') : card.title.trim();
+      final w = textW(label, cardStyle, cardMaxW) + 12;
+      final folded = _collapsed.contains(card.id);
+      final kids = folded ? const <MapCard>[] : card.children;
+      final anchors = <double>[];
+      var h = rowH;
+      if (kids.isNotEmpty) {
+        var t = top;
+        for (final k in kids) {
+          final (kh, ka) = placeCard(k, x + w + gapX, t, color);
+          anchors.add(ka);
+          t += kh;
+        }
+        h = t - top;
+      }
+      final anchor = top + h / 2 + 10;
+      right = math.max(right, x + w);
+      Widget tile(bool target) => Container(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 3),
+            alignment: Alignment.bottomLeft,
+            decoration: BoxDecoration(
+              color: target ? const Color(0x1416A34A) : null,
+              border: Border(bottom: BorderSide(color: target ? _dropGreen : color, width: 1.6)),
+            ),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: cardStyle.copyWith(color: card.title.trim().isEmpty ? c.textMuted : null)),
+          );
+      nodes.add(Positioned(
+        left: x,
+        top: anchor - 26,
+        width: w,
+        height: 26,
+        child: DragTarget<Object>(
+          key: ValueKey('map-card-drop-${card.id}'),
+          onWillAcceptWithDetails: (d) => !(d.data is _CardDrag && (d.data as _CardDrag).cardId == card.id),
+          onAcceptWithDetails: (d) {
+            _collapsed.remove(card.id);
+            _insertAt(card.children, card.children.length, d.data);
+          },
+          builder: (context, cand, _) => Draggable<Object>(
+            data: _CardDrag(card.id),
+            feedback: Material(color: Colors.transparent, child: SizedBox(width: w, height: 26, child: Opacity(opacity: 0.85, child: tile(false)))),
+            childWhenDragging: Opacity(opacity: 0.3, child: tile(false)),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(key: ValueKey('map-card-${card.id}'), onTap: () => _openCard(card), child: tile(cand.isNotEmpty)),
+            ),
+          ),
+        ),
+      ));
+      for (final ka in anchors) {
+        lines.add((Offset(x + w + 10, anchor), Offset(x + w + gapX, ka), color));
+      }
+      if (card.children.isNotEmpty) dots.add(dot(card.id, x + w, anchor, color, folded));
+      return (h, anchor);
+    }
+
+    (double, double) placeBranch(MapBranch b, double x, double top) {
+      final color = branchColor(map, b);
+      final n = map.numberOf(b);
+      final name = '${n != null ? '$n ' : (b.kind == 'bigidea' ? '★ ' : '')}${map.nameOf(b, ko)}';
+      final label = b.thesis.trim().isNotEmpty ? '$name · ${b.thesis.trim()}' : name;
+      final w = textW(label, branchStyle, branchMaxW) + 26;
+      final folded = _collapsed.contains(b.id);
+      final kids = folded ? const <MapCard>[] : b.cards;
+      final anchors = <double>[];
+      var h = rowH;
+      if (kids.isNotEmpty) {
+        var t = top;
+        for (final k in kids) {
+          final (kh, ka) = placeCard(k, x + w + gapX, t, color);
+          anchors.add(ka);
+          t += kh;
+        }
+        h = t - top;
+      }
+      final anchor = top + h / 2;
+      right = math.max(right, x + w);
+      nodes.add(Positioned(
+        left: x,
+        top: anchor - 16,
+        width: w,
+        height: 32,
+        child: DragTarget<Object>(
+          onWillAcceptWithDetails: (_) => true,
+          onAcceptWithDetails: (d) {
+            _collapsed.remove(b.id);
+            _acceptInto(b, d.data);
+          },
+          builder: (context, cand, _) => MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              key: ValueKey('map-tree-branch-${b.id}'),
+              onTap: () => _editThesis(b),
+              child: Container(
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: cand.isNotEmpty ? const Color(0x1416A34A) : c.bg,
+                  border: Border.all(color: cand.isNotEmpty ? _dropGreen : color, width: 1.6),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: branchStyle.copyWith(color: color)),
+              ),
+            ),
+          ),
+        ),
+      ));
+      for (final ka in anchors) {
+        lines.add((Offset(x + w + 10, anchor), Offset(x + w + gapX, ka), color));
+      }
+      if (b.cards.isNotEmpty) dots.add(dot(b.id, x + w, anchor, color, folded));
+      return (h, anchor);
+    }
+
+    // 가운데 제목
+    final title = widget.title?.trim().isNotEmpty == true ? widget.title!.trim() : (ko ? '설교 제목' : 'Sermon title');
+    final passage = widget.passage?.trim() ?? '';
+    const titleStyle = TextStyle(color: Color(0xFFF5C451), fontSize: 15, fontWeight: FontWeight.w700);
+    const passStyle = TextStyle(color: Colors.white, fontSize: 12);
+    final rootW = math.max(textW(title, titleStyle, 220), passage.isEmpty ? 0.0 : textW(passage, passStyle, 220)) + 32;
+    final rootH = passage.isEmpty ? 44.0 : 60.0;
+    final bx = rootW + 70;
+    var top = 0.0;
+    final branchAnchors = <(double, Color)>[];
+    for (final b in map.ordered) {
+      final (h, a) = placeBranch(b, bx, top);
+      branchAnchors.add((a, branchColor(map, b)));
+      top += h + 6;
+    }
+    final total = math.max(top, rootH);
+    final rootY = total / 2;
+    final rootLines = [for (final (a, color) in branchAnchors) (Offset(rootW, rootY), Offset(bx, a), color)];
+    return SizedBox(
+      key: _stackKey,
+      width: right + 40,
+      height: total + 10,
+      child: Stack(clipBehavior: Clip.none, children: [
+        Positioned.fill(child: CustomPaint(painter: _LinePainter([...rootLines, ...lines]))),
+        Positioned(
+          left: 0,
+          top: rootY - rootH / 2,
+          width: rootW,
+          height: rootH,
+          child: Container(
+            key: _centerKey,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1F4D3A),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 8, offset: Offset(0, 2))],
+            ),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: titleStyle),
+              if (passage.isNotEmpty) Text(passage, maxLines: 1, overflow: TextOverflow.ellipsis, style: passStyle),
+            ]),
+          ),
+        ),
+        ...nodes,
+        ...dots,
+      ]),
+    );
+  }
+}
+
+/// 메모판 한 줄 — 가지 줄(card 없음) 또는 카드 줄
+class _MemoRow {
+  final MapBranch branch;
+  final MapCard? card;
+  final int depth;
+  const _MemoRow(this.branch, this.card, this.depth);
+  String get id => card?.id ?? branch.id;
 }
 
 class _LinePainter extends CustomPainter {
