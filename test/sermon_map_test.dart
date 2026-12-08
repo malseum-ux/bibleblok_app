@@ -204,6 +204,26 @@ Future<SermonMap> _pumpMemo(WidgetTester tester, {String view = 'memo'}) async {
   return m;
 }
 
+Future<void> _menu(WidgetTester tester, String id, String item) async {
+  await tester.tap(find.byKey(ValueKey('memo-menu-$id')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(item));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _dragLine(WidgetTester tester, String fromId, String toId, Offset at) async {
+  final target = find.byKey(ValueKey('memo-line-$toId'));
+  final row = find.ancestor(of: target, matching: find.byType(DragTarget<Object>)).first;
+  final g = await tester.startGesture(tester.getCenter(find.byKey(ValueKey('memo-handle-$fromId'))));
+  await tester.pump();
+  await g.moveBy(const Offset(0, 8));
+  await tester.pump();
+  await g.moveTo(tester.getTopLeft(row) + at);
+  await tester.pump();
+  await g.up();
+  await tester.pumpAndSettle();
+}
+
 Future<void> _type(WidgetTester tester, String text) async {
   final f = FocusManager.instance.primaryFocus!;
   final field = find.byWidgetPredicate((w) => w is EditableText && w.focusNode == f);
@@ -212,6 +232,48 @@ Future<void> _type(WidgetTester tester, String text) async {
 }
 
 void _memoTests() {
+  testWidgets('메모판 ⋮⋮ 끌어 옮기기: 위쪽=그 위, 아래쪽=그 아래, 오른쪽으로 더=하위 줄', (tester) async {
+    final m = await _pumpMemo(tester);
+    final intro = m.branches.firstWhere((b) => b.kind == 'intro');
+    final a = MapCard(title: '가'), b = MapCard(title: '나'), c = MapCard(title: '다');
+    intro.cards.addAll([a, b, c]);
+    await tester.tap(find.text('마인드맵'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('메모판'));
+    await tester.pumpAndSettle();
+    // 다 → 가 의 위쪽
+    await _dragLine(tester, c.id, a.id, const Offset(120, 4));
+    expect(intro.cards.map((x) => x.title).toList(), ['다', '가', '나']);
+    // 다 → 나 의 아래쪽(왼편)
+    await _dragLine(tester, c.id, b.id, const Offset(60, 28));
+    expect(intro.cards.map((x) => x.title).toList(), ['가', '나', '다']);
+    // 다 → 가 의 아래쪽, 오른쪽으로 더 → 가 의 하위 줄
+    await _dragLine(tester, c.id, a.id, const Offset(300, 28));
+    expect(intro.cards.map((x) => x.title).toList(), ['가', '나']);
+    expect(a.children.single.title, '다');
+  });
+
+  testWidgets('메모판 보기 단추: 1단계·2단계·모두 접기·모두 펴기', (tester) async {
+    final m = await _pumpMemo(tester);
+    final intro = m.branches.firstWhere((b) => b.kind == 'intro');
+    final top = MapCard(title: '윗줄', children: [MapCard(title: '아랫줄')]);
+    intro.cards.add(top);
+    await tester.tap(find.byKey(const ValueKey('memo-level-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('memo-line-${top.id}')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('memo-level-2')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('memo-line-${top.id}')), findsOneWidget);
+    expect(find.byKey(ValueKey('memo-line-${top.children.first.id}')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('memo-unfold-all')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('memo-line-${top.children.first.id}')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('memo-fold-all')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ValueKey('memo-line-${top.id}')), findsNothing);
+    expect(find.byKey(const ValueKey('memo-act-new')), findsNothing); // 떠 있던 아이콘 줄은 없다
+  });
+
   testWidgets('마인드맵: 제목 아래 상자에 주제·부제, 별표 없음', (tester) async {
     for (final layout in ['tree', 'both', 'right']) {
       SharedPreferences.setMockInitialValues({'bibleblok-map-layout': layout});
@@ -263,19 +325,17 @@ void _memoTests() {
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
     await tester.pumpAndSettle();
     expect(m.branches.contains(bodies[0]), isTrue);
-    await tester.tap(find.byKey(const ValueKey('memo-act-delete')));
-    await tester.pumpAndSettle();
+    await _menu(tester, bodies[0].id, '이 본론 빼기');
     await tester.tap(find.text('빼기'));
     await tester.pumpAndSettle();
     expect(m.branches.contains(bodies[0]), isFalse);
     expect(m.ordered.where((b) => b.kind == 'body').length, 1);
-    // 서론 줄에서는 [지우기]가 꺼져 있다
+    // 서론 줄 메뉴에는 빼기가 없다
     final intro = m.branches.firstWhere((b) => b.kind == 'intro');
-    await tester.tap(find.byKey(ValueKey('memo-line-${intro.id}')));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('memo-act-delete')));
+    await tester.tap(find.byKey(ValueKey('memo-menu-${intro.id}')));
     await tester.pumpAndSettle();
-    expect(m.branches.contains(intro), isTrue);
+    expect(find.text('이 본론 빼기'), findsNothing);
+    expect(find.text('하위 줄 넣기'), findsOneWidget);
   });
 
   testWidgets('메모판: Enter 새 줄 · Tab 한 층 아래 · Shift+Tab 한 층 위 · 빈 줄 ⌫ 지우기', (tester) async {
@@ -311,9 +371,8 @@ void _memoTests() {
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
     await tester.pumpAndSettle();
     expect(intro.cards.length, 2);
-    // 아래 단추줄: 하위 줄 · 아래로
-    await tester.tap(find.byKey(const ValueKey('memo-act-child')));
-    await tester.pumpAndSettle();
+    // 줄 ⋯ 메뉴: 하위 줄 넣기
+    await _menu(tester, intro.cards[1].id, '하위 줄 넣기');
     await _type(tester, '너무나 소중합니다');
     expect(intro.cards[1].children.single.title, '너무나 소중합니다');
     // 개요에도 그대로
@@ -326,8 +385,6 @@ void _memoTests() {
     final body1 = m.ordered.firstWhere((b) => b.kind == 'body');
     intro.cards.add(MapCard(title: '첫째'));
     intro.cards.first.children.add(MapCard(title: '첫째 아래'));
-    await tester.tap(find.byKey(const ValueKey('memo-act-new')).hitTestable().first, warnIfMissed: false);
-    await tester.pumpAndSettle();
     // 다시 그리기
     await tester.tap(find.text('마인드맵'));
     await tester.pumpAndSettle();
@@ -335,7 +392,9 @@ void _memoTests() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey('memo-line-${intro.cards.first.id}')));
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('memo-act-down')));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.alt);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.alt);
     await tester.pumpAndSettle();
     expect(intro.cards, isEmpty);
     expect(body1.cards.first.title, '첫째');
