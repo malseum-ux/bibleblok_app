@@ -125,7 +125,7 @@ class SermonMap {
   String nameOf(MapBranch b, bool ko) {
     switch (b.kind) {
       case 'bigidea':
-        return 'Big Idea';
+        return ko ? '주제' : 'Big Idea';
       case 'intro':
         return ko ? '서론' : 'Introduction';
       case 'conclusion':
@@ -182,8 +182,13 @@ class SermonMap {
       if (onlyBranchId != null && b.id != onlyBranchId) continue;
       if (b.kind == 'bigidea') {
         if (b.thesis.trim().isNotEmpty || b.cards.isNotEmpty) {
-          sb.writeln('Big Idea: ${b.thesis.trim()}');
-          cardsOut(b.cards, '*');
+          sb.writeln('${ko ? '주제' : 'Big Idea'}: ${b.thesis.trim()}');
+          for (var i = 0; i < b.cards.length; i++) {
+            final c = b.cards[i];
+            sb.writeln('${ko ? '부제' : 'Sub-theme'} ${i + 1}: ${c.title}${c.source.isNotEmpty ? ' [${c.source}]' : ''}');
+            if (c.text.trim().isNotEmpty && c.text.trim() != c.title.trim()) sb.writeln(c.text.trim());
+            cardsOut(c.children, '*.${i + 1}');
+          }
           sb.writeln();
         }
         continue;
@@ -266,7 +271,7 @@ class SermonMapView extends StatefulWidget {
 }
 
 class _SermonMapViewState extends State<SermonMapView> {
-  String view = 'map'; // map(마인드맵) | memo(메모판 — 개요로 쓰고 고치기)
+  String view = 'memo'; // memo(메모판 — 개요로 쓰고 고치기, 처음 보이는 화면) | map(마인드맵)
   String layout = 'tree'; // tree(나무: 제목에서 오른쪽으로 뻗는 가지) | both(양쪽, 시계 방향) | right(오른쪽에 위→아래)
   static const _layoutKey = 'bibleblok-map-layout';
   final _tc = TransformationController(); // 그림 옮기기·크게 작게
@@ -373,7 +378,11 @@ class _SermonMapViewState extends State<SermonMapView> {
 
   /// 시계 방향: 오른쪽 위→아래(설교 정보·Big Idea·서론·본론…), 왼쪽 아래→위(나머지)
   List<List<(String, Color)>> _sides() {
-    final all = <(String, Color)>[('info', _infoColor), for (final b in map.ordered) (b.id, branchColor(map, b))];
+    final all = <(String, Color)>[
+      ('info', _infoColor),
+      for (final b in map.ordered)
+        if (b.kind != 'bigidea') (b.id, branchColor(map, b)), // 주제·부제는 제목 아래 상자에
+    ];
     if (layout == 'right') return [all, const []]; // 오른쪽: 위→아래 설교 순서
     final rightCount = (all.length / 2).ceil();
     return [all.sublist(0, rightCount), all.sublist(rightCount).reversed.toList()];
@@ -544,7 +553,8 @@ class _SermonMapViewState extends State<SermonMapView> {
     changed();
   }
 
-  Future<void> _removeBranch(MapBranch b) async {
+  /// 본론을 뺀다. 빼면 true (안이 차 있으면 먼저 묻는다)
+  Future<bool> _removeBranch(MapBranch b) async {
     final ok = b.cards.isEmpty && b.thesis.trim().isEmpty
         ? true
         : await showDialog<bool>(
@@ -557,9 +567,10 @@ class _SermonMapViewState extends State<SermonMapView> {
               ],
             ),
           );
-    if (ok != true) return;
+    if (ok != true || !mounted) return false;
     map.branches.remove(b);
     changed();
+    return true;
   }
 
   Future<void> _askAiWrite() async {
@@ -658,7 +669,7 @@ class _SermonMapViewState extends State<SermonMapView> {
             Container(
               padding: const EdgeInsets.all(2),
               decoration: BoxDecoration(border: Border.all(color: c.border), borderRadius: BorderRadius.circular(7)),
-              child: Row(children: [seg('map', ko ? '마인드맵' : 'Mind map'), seg('memo', ko ? '메모판' : 'Outline')]),
+              child: Row(children: [seg('memo', ko ? '메모판' : 'Outline'), seg('map', ko ? '마인드맵' : 'Mind map')]),
             ),
             if (view == 'map') ...[
               const SizedBox(width: 6),
@@ -716,9 +727,10 @@ class _SermonMapViewState extends State<SermonMapView> {
               ),
           ],
         );
-    final centerNode = Container(
+    final theme = _themeBranch;
+    final titleNode = Container(
       key: _centerKey,
-      width: 170,
+      width: 220,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       decoration: BoxDecoration(color: const Color(0xFF1F4D3A), borderRadius: BorderRadius.circular(10)),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -730,6 +742,18 @@ class _SermonMapViewState extends State<SermonMapView> {
         ],
       ]),
     );
+    // 제목 상자가 가운데 줄에 오도록 아래 주제 상자만큼 위에도 빈 자리
+    final centerNode = theme == null
+        ? titleNode
+        : Builder(builder: (context) {
+            final h = _themeBoxHeight(c, theme, 220) + 10;
+            return Column(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(height: h),
+              titleNode,
+              const SizedBox(height: 10),
+              _themeBox(c, theme, 220),
+            ]);
+          });
     final content = layout == 'tree'
         ? _treeContent(c)
         : Stack(key: _stackKey, children: [
@@ -837,7 +861,7 @@ class _SermonMapViewState extends State<SermonMapView> {
 
   Widget _branchBlock(AppColors c, MapBranch b, Color color, bool left) {
     final n = map.numberOf(b);
-    final label = '${n != null ? '$n ' : (b.kind == 'bigidea' ? '★ ' : '')}${map.nameOf(b, ko)}';
+    final label = '${n != null ? '$n ' : ''}${map.nameOf(b, ko)}';
     final menu = PopupMenuButton<String>(
       key: ValueKey('map-branch-menu-${b.id}'),
       tooltip: '',
@@ -1065,7 +1089,12 @@ class _SermonMapViewState extends State<SermonMapView> {
       if (down) kb.isShiftPressed ? _outdent(id) : _indent(id);
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.backspace && down && (ctrl?.text.isEmpty ?? false) && map.branch(id) == null) {
+    final br = map.branch(id);
+    if (k == LogicalKeyboardKey.backspace && down && (ctrl?.text.isEmpty ?? false) && br != null && br.kind == 'body' && br.cards.isEmpty) {
+      _deleteLine(id);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.backspace && down && (ctrl?.text.isEmpty ?? false) && br == null) {
       final at = map.locate(id);
       if (at != null && at.$1[at.$2].children.isEmpty) {
         _deleteLine(id);
@@ -1180,7 +1209,24 @@ class _SermonMapViewState extends State<SermonMapView> {
   void _toggleFold(String id) => setState(() => _collapsed.contains(id) ? _collapsed.remove(id) : _collapsed.add(id));
 
   Future<void> _deleteLine(String id, {bool ask = false}) async {
-    if (map.branch(id) != null) return;
+    final br = map.branch(id);
+    if (br != null) {
+      // 메모판의 본론 줄: 본론만 뺄 수 있다 (서론·결론 등은 그대로)
+      if (br.kind != 'body') return;
+      final rows = _rows();
+      final idx = rows.indexWhere((r) => r.id == id);
+      final prevId = idx > 0 ? rows[idx - 1].id : null;
+      final gone = [for (final r in rows) if (r.branch == br) r.id];
+      if (!await _removeBranch(br)) return;
+      for (final g in gone) {
+        _forget(g);
+      }
+      _collapsed.removeAll(gone);
+      _cur = prevId;
+      if (mounted) setState(() {});
+      if (prevId != null) _focusLater(prevId);
+      return;
+    }
     final at = map.locate(id);
     if (at == null) return;
     final card = at.$1[at.$2];
@@ -1239,7 +1285,8 @@ class _SermonMapViewState extends State<SermonMapView> {
         act(Icons.arrow_upward, ko ? '위로 (Alt+↑)' : 'Move up', 'memo-act-up', isCard ? () => _move(cur, -1) : null),
         act(Icons.arrow_downward, ko ? '아래로 (Alt+↓)' : 'Move down', 'memo-act-down', isCard ? () => _move(cur, 1) : null),
         act(Icons.unfold_less, ko ? '접기·펴기' : 'Fold', 'memo-act-fold', cur == null ? null : () => _toggleFold(cur)),
-        act(Icons.delete_outline, ko ? '지우기' : 'Delete', 'memo-act-delete', isCard ? () => _deleteLine(cur, ask: true) : null),
+        act(Icons.delete_outline, ko ? '지우기 (본론 줄이면 그 본론 빼기)' : 'Delete', 'memo-act-delete',
+            isCard || (cur != null && map.branch(cur)?.kind == 'body') ? () => _deleteLine(cur, ask: true) : null),
         act(Icons.sticky_note_2_outlined, ko ? '메모 (자세한 글)' : 'Note', 'memo-act-note', cur == null
             ? null
             : () => isCard && at != null ? _openCard(at.$1[at.$2]) : _editThesis(map.branch(cur)!)),
@@ -1254,7 +1301,7 @@ class _SermonMapViewState extends State<SermonMapView> {
         for (final r in rows) _memoLine(c, r),
         Padding(
           padding: const EdgeInsets.only(top: 14),
-          child: Text(ko ? 'Enter 새 줄 · Tab 한 층 아래 · Shift+Tab 한 층 위 · 빈 줄에서 ⌫ 지우기 · 왼쪽 글을 줄 위에 끌어 놓으면 그 아래로' : 'Enter new line · Tab indent · Shift+Tab outdent',
+          child: Text(ko ? 'Enter 새 줄 · Tab 한 층 아래 · Shift+Tab 한 층 위 · 빈 줄에서 ⌫ 지우기(빈 본론은 본론 빼기) · 왼쪽 글을 줄 위에 끌어 놓으면 그 아래로' : 'Enter new line · Tab indent · Shift+Tab outdent',
               style: TextStyle(fontSize: 11, color: c.textMuted)),
         ),
       ]),
@@ -1275,6 +1322,7 @@ class _SermonMapViewState extends State<SermonMapView> {
     final focus = _focusFor(id);
     if (!focus.hasFocus && ctrl.text != text) ctrl.text = text;
     final n = isBranch ? map.numberOf(b) : null;
+    final isSub = !isBranch && b.kind == 'bigidea' && b.cards.contains(card); // 주제 바로 아래 줄 = 부제
     final lead = hasKids
         ? InkWell(
             key: ValueKey('memo-fold-$id'),
@@ -1298,7 +1346,7 @@ class _SermonMapViewState extends State<SermonMapView> {
         contentPadding: const EdgeInsets.symmetric(vertical: 7),
         hintText: isBranch
             ? (b.kind == 'bigidea' ? (ko ? '이 설교의 단 하나의 생각' : 'The one idea') : (ko ? '대지 한 문장' : 'Main sentence'))
-            : (ko ? '내용' : 'Text'),
+            : (isSub ? (ko ? '부제' : 'Sub-theme') : (ko ? '내용' : 'Text')),
         hintStyle: TextStyle(fontSize: 13, color: c.textMuted.withValues(alpha: 0.6)),
       ),
     );
@@ -1307,12 +1355,16 @@ class _SermonMapViewState extends State<SermonMapView> {
       padding: EdgeInsets.only(left: 2 + (r.depth * 22.0), right: 4, top: isBranch ? 6 : 0),
       decoration: BoxDecoration(color: _cur == id ? c.accentLight.withValues(alpha: 0.5) : null, borderRadius: BorderRadius.circular(5)),
       child: Row(children: [
-        lead,
-        const SizedBox(width: 6),
+        // 가지 줄(서론·본론·결론 등)은 앞 점 없이 — 줄이 있으면 접기·펴기 표시만
+        if (!isBranch || hasKids) ...[lead, const SizedBox(width: 6)] else const SizedBox(width: 24),
         if (isBranch) ...[
-          Text('${n != null ? '$n ' : (b.kind == 'bigidea' ? '★ ' : '')}${map.nameOf(b, ko)}',
+          Text('${n != null ? '$n ' : ''}${map.nameOf(b, ko)}',
               style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: color)),
           const SizedBox(width: 10),
+        ],
+        if (isSub) ...[
+          Text(ko ? '부제' : 'Sub', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
+          const SizedBox(width: 8),
         ],
         Expanded(child: field),
         if (!isBranch && card.source.isNotEmpty)
@@ -1345,6 +1397,78 @@ class _SermonMapViewState extends State<SermonMapView> {
   }
 
   // ── 나무 그림 — 제목에서 오른쪽으로 뻗는 가지 (메모판의 내용 그대로) ─────────
+
+  /// 주제(Big Idea) 가지 — 마인드맵에서는 제목 아래 '주제·부제' 상자로
+  MapBranch? get _themeBranch => map.branches.where((b) => b.kind == 'bigidea').firstOrNull;
+  static const _themeColor = Color(0xFFD99A1E);
+
+  /// 주제·부제 상자의 줄들: (글, 글꼴, 들여쓰기, 누르면 열 카드, 위 간격)
+  List<(String, TextStyle, double, MapCard?, double)> _themeLines(AppColors c, MapBranch theme) {
+    final label = const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _themeColor);
+    final has = theme.thesis.trim().isNotEmpty;
+    final out = <(String, TextStyle, double, MapCard?, double)>[
+      (ko ? '주제' : 'Big Idea', label, 0, null, 0),
+      (has ? theme.thesis.trim() : (ko ? '주제 한 문장' : 'The one idea'),
+          TextStyle(fontSize: 13, height: 1.35, fontWeight: has ? FontWeight.w700 : FontWeight.w400, color: has ? c.text : c.textMuted), 0, null, 2),
+    ];
+    if (theme.cards.isNotEmpty) {
+      out.add((ko ? '부제' : 'Sub-themes', label, 0, null, 8));
+      void walk(List<MapCard> list, String prefix, double indent) {
+        for (var i = 0; i < list.length; i++) {
+          final card = list[i];
+          final no = prefix.isEmpty ? '${i + 1}' : '$prefix.${i + 1}';
+          final t = card.title.trim().isEmpty ? (ko ? '(빈 줄)' : '(empty)') : card.title.trim();
+          out.add(('$no  $t', TextStyle(fontSize: 12.5, height: 1.35, color: indent == 0 ? c.text : c.textMuted), indent, card, 2));
+          if (!_collapsed.contains(card.id)) walk(card.children, no, indent + 12);
+        }
+      }
+
+      walk(theme.cards, '', 0);
+    }
+    return out;
+  }
+
+  double _themeBoxHeight(AppColors c, MapBranch theme, double width) {
+    var h = 20.0; // 위아래 여백
+    for (final (t, st, indent, _, gap) in _themeLines(c, theme)) {
+      h += gap +
+          (TextPainter(text: TextSpan(text: t, style: DefaultTextStyle.of(context).style.merge(st)), textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context))
+                ..layout(maxWidth: width - 24 - indent))
+              .height;
+    }
+    return h + 4;
+  }
+
+  /// 제목 아래 상자: 주제 한 문장과 부제들. 주제 누르면 고치기, 부제 누르면 그 줄 열기, 글을 끌어 놓으면 부제로
+  Widget _themeBox(AppColors c, MapBranch theme, double width) => DragTarget<Object>(
+        onWillAcceptWithDetails: (_) => true,
+        onAcceptWithDetails: (d) => _acceptInto(theme, d.data),
+        builder: (context, cand, _) => Container(
+          key: const ValueKey('map-root'),
+          width: width,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: cand.isNotEmpty ? const Color(0x1416A34A) : c.bg,
+            border: Border.all(color: cand.isNotEmpty ? _dropGreen : _themeColor, width: 1.6),
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: const [BoxShadow(color: Color(0x1A000000), blurRadius: 6, offset: Offset(0, 2))],
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            for (final (t, st, indent, card, gap) in _themeLines(c, theme))
+              Padding(
+                padding: EdgeInsets.only(top: gap, left: indent),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    key: card != null ? ValueKey('map-sub-${card.id}') : null,
+                    onTap: () => card != null ? _openCard(card) : _editThesis(theme),
+                    child: Text(t, key: card == null && st.fontSize == 13 ? const ValueKey('map-theme') : null, style: st),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      );
 
   Widget _treeContent(AppColors c) {
     const rowH = 40.0, gapX = 50.0, cardMaxW = 260.0, branchMaxW = 230.0;
@@ -1438,7 +1562,7 @@ class _SermonMapViewState extends State<SermonMapView> {
     (double, double) placeBranch(MapBranch b, double x, double top) {
       final color = branchColor(map, b);
       final n = map.numberOf(b);
-      final name = '${n != null ? '$n ' : (b.kind == 'bigidea' ? '★ ' : '')}${map.nameOf(b, ko)}';
+      final name = '${n != null ? '$n ' : ''}${map.nameOf(b, ko)}';
       final label = b.thesis.trim().isNotEmpty ? '$name · ${b.thesis.trim()}' : name;
       final w = textW(label, branchStyle, branchMaxW) + 26;
       final folded = _collapsed.contains(b.id);
@@ -1498,17 +1622,28 @@ class _SermonMapViewState extends State<SermonMapView> {
     final passage = widget.passage?.trim() ?? '';
     const titleStyle = TextStyle(color: Color(0xFFF5C451), fontSize: 15, fontWeight: FontWeight.w700);
     const passStyle = TextStyle(color: Colors.white, fontSize: 12);
-    final rootW = math.max(textW(title, titleStyle, 220), passage.isEmpty ? 0.0 : textW(passage, passStyle, 220)) + 32;
+    final theme = _themeBranch;
+    final themeLines = theme == null ? const <(String, TextStyle, double, MapCard?, double)>[] : _themeLines(c, theme);
+    final rootW = math.max(
+        200.0,
+        [
+              textW(title, titleStyle, 260),
+              passage.isEmpty ? 0.0 : textW(passage, passStyle, 260),
+              for (final (t, st, indent, _, _) in themeLines) textW(t, st, 260) + indent,
+            ].reduce(math.max) +
+            32);
     final rootH = passage.isEmpty ? 44.0 : 60.0;
+    final themeH = theme == null ? 0.0 : _themeBoxHeight(c, theme, rootW);
     final bx = rootW + 70;
     var top = 0.0;
     final branchAnchors = <(double, Color)>[];
     for (final b in map.ordered) {
+      if (b.kind == 'bigidea') continue; // 주제·부제는 제목 아래 상자에
       final (h, a) = placeBranch(b, bx, top);
       branchAnchors.add((a, branchColor(map, b)));
       top += h + 6;
     }
-    final total = math.max(top, rootH);
+    final total = math.max(top, rootH + (theme == null ? 0 : 2 * (themeH + 10)));
     final rootY = total / 2;
     final rootLines = [for (final (a, color) in branchAnchors) (Offset(rootW, rootY), Offset(bx, a), color)];
     return SizedBox(
@@ -1537,6 +1672,7 @@ class _SermonMapViewState extends State<SermonMapView> {
             ]),
           ),
         ),
+        if (theme != null) Positioned(left: 0, top: rootY + rootH / 2 + 10, child: _themeBox(c, theme, rootW)),
         ...nodes,
         ...dots,
       ]),

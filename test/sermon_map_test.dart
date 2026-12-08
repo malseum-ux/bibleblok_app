@@ -52,7 +52,7 @@ void main() {
     intro.cards.add(MapCard.fromText('다윗 가정의 비극. 암논의 욕망이 시작이다.', '1단계 서사적 해설'));
     intro.cards.first.children.add(MapCard(title: '욕망의 정의', source: '직접'));
     final o = m.outline(true);
-    expect(o, contains('Big Idea: 욕망은 사람을 잔인하게 만든다'));
+    expect(o, contains('주제: 욕망은 사람을 잔인하게 만든다'));
     expect(o, contains('1. 서론 — 다윗 가정의 비극'));
     expect(o, contains('1.1 다윗 가정의 비극. [1단계 서사적 해설]'));
     expect(o, contains('1.1.1 욕망의 정의 [직접]'));
@@ -115,6 +115,8 @@ void main() {
         body: SermonMapView(map: m, lang: 'ko', title: '제목', passage: '삼하 13:1-22', onChanged: (_) {}, onPasteOutline: () {}, onAiWrite: (_, _) {}),
       ),
     ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('마인드맵'));
     await tester.pumpAndSettle();
     return m;
   }
@@ -210,6 +212,72 @@ Future<void> _type(WidgetTester tester, String text) async {
 }
 
 void _memoTests() {
+  testWidgets('마인드맵: 제목 아래 상자에 주제·부제, 별표 없음', (tester) async {
+    for (final layout in ['tree', 'both', 'right']) {
+      SharedPreferences.setMockInitialValues({'bibleblok-map-layout': layout});
+      final m = SermonMap.initial();
+      final theme = m.branches.firstWhere((b) => b.kind == 'bigidea');
+      theme.thesis = '아브라함 이야기';
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+        key: ValueKey(layout),
+        theme: buildTheme(Brightness.light),
+        home: Scaffold(body: SermonMapView(map: m, lang: 'ko', title: '설교 제목', onChanged: (_) {}, onPasteOutline: () {}, onAiWrite: (_, _) {})),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('마인드맵'));
+      await tester.pumpAndSettle();
+      // 주제 한 문장은 제목 아래 상자 안
+      final root = find.byKey(const ValueKey('map-root'));
+      expect(find.descendant(of: root, matching: find.text('아브라함 이야기')), findsOneWidget, reason: layout);
+      expect(find.textContaining('★'), findsNothing, reason: layout);
+      expect(find.textContaining('Big Idea'), findsNothing, reason: layout);
+      // 부제가 생기면 같은 상자에 나온다
+      theme.cards.add(MapCard(title: '믿음의 조상'));
+      await tester.tap(find.text('메모판'));
+      await tester.pumpAndSettle();
+      expect(find.text('부제'), findsWidgets, reason: layout);
+      await tester.tap(find.text('마인드맵'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('믿음의 조상'), findsOneWidget, reason: layout);
+      expect(find.descendant(of: find.byKey(const ValueKey('map-root')), matching: find.textContaining('믿음의 조상')), findsOneWidget, reason: layout);
+    }
+  });
+
+  testWidgets('메모판에서 본론 빼기: 빈 본론은 ⌫, 찬 본론은 [지우기] 뒤 확인, 서론은 안 빠짐', (tester) async {
+    final m = await _pumpMemo(tester);
+    final bodies = m.ordered.where((b) => b.kind == 'body').toList();
+    expect(bodies.length, 3);
+    // 빈 본론 3 줄에서 ⌫ → 빠진다
+    await tester.tap(find.byKey(ValueKey('memo-line-${bodies[2].id}')));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+    expect(m.ordered.where((b) => b.kind == 'body').length, 2);
+    // 줄이 있는 본론 1: ⌫로는 안 빠지고, [지우기]는 확인 뒤 빠진다
+    bodies[0].cards.add(MapCard(title: '안의 줄'));
+    await tester.tap(find.byKey(ValueKey('memo-line-${bodies[0].id}')));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+    expect(m.branches.contains(bodies[0]), isTrue);
+    await tester.tap(find.byKey(const ValueKey('memo-act-delete')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('빼기'));
+    await tester.pumpAndSettle();
+    expect(m.branches.contains(bodies[0]), isFalse);
+    expect(m.ordered.where((b) => b.kind == 'body').length, 1);
+    // 서론 줄에서는 [지우기]가 꺼져 있다
+    final intro = m.branches.firstWhere((b) => b.kind == 'intro');
+    await tester.tap(find.byKey(ValueKey('memo-line-${intro.id}')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('memo-act-delete')));
+    await tester.pumpAndSettle();
+    expect(m.branches.contains(intro), isTrue);
+  });
+
   testWidgets('메모판: Enter 새 줄 · Tab 한 층 아래 · Shift+Tab 한 층 위 · 빈 줄 ⌫ 지우기', (tester) async {
     final m = await _pumpMemo(tester);
     final intro = m.branches.firstWhere((b) => b.kind == 'intro');
@@ -291,6 +359,8 @@ void _memoTests() {
       theme: buildTheme(Brightness.light),
       home: Scaffold(body: SermonMapView(map: m, lang: 'ko', title: '야곱의 사랑', onChanged: (_) {}, onPasteOutline: () {}, onAiWrite: (_, _) {})),
     ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('마인드맵'));
     await tester.pumpAndSettle();
     expect(find.text('야곱의 사랑'), findsOneWidget);
     expect(find.text('너무나 소중합니다'), findsOneWidget);
