@@ -58,13 +58,13 @@ void main() {
     expect(find.text('편집'), findsOneWidget);
   });
 
-  testWidgets('설교 화면 — 휴대폰 폭 (AI 결과 / 설교 초안 전환)', (tester) async {
+  testWidgets('설교 화면 — 휴대폰 폭 (AI 결과 / 설교문작성 전환)', (tester) async {
     final store = Store(MemoryFs());
     await store.loadAll();
     final item = await store.createItem('sermon', {'date': '2026-09-21', 'title': 'A', 'passage': '창 1:1'}, '');
     await _pump(tester, store, (i) => StepView(item: i, lang: 'ko', bible: '개역개정성경', fontSize: 14, onFontSizeChange: (_) {}, isMobile: true, onGoToCell: (_) {}), item, mobile: true);
     expect(find.text('AI 결과'), findsOneWidget);
-    await tester.tap(find.text('설교 초안'));
+    await tester.tap(find.text('설교문작성'));
     await tester.pumpAndSettle();
     expect(find.text('클릭하여 설교문 초안을 작성하세요'), findsOneWidget);
   });

@@ -143,10 +143,10 @@ class _SelectionEditBoxState extends State<SelectionEditBox> {
           width: 340,
           padding: const EdgeInsets.all(10),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            // 설교 설계도에 넣기 — 가지 단추를 누르거나, 손잡이를 끌어 설계도 가지에 놓는다
+            // 마인드맵에 넣기 — 가지 단추를 누르거나, 손잡이를 끌어 마인드맵 가지에 놓는다
             if (widget.onAddToMap != null && widget.mapTargets.isNotEmpty && status == 'input') ...[
               Row(children: [
-                Expanded(child: Text(en ? 'Add to sermon map' : '설계도에 넣기', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.accent))),
+                Expanded(child: Text(en ? 'Add to mind map' : '마인드맵에 넣기', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.accent))),
                 Draggable<Object>(
                   data: MapTextDrag(widget.request.selectedText, widget.mapSource),
                   feedback: Material(
@@ -161,7 +161,16 @@ class _SelectionEditBoxState extends State<SelectionEditBox> {
                   onDragCompleted: widget.onClose,
                   child: MouseRegion(
                     cursor: SystemMouseCursors.grab,
-                    child: Text(en ? '⠿ drag' : '⠿ 끌어 놓기', style: TextStyle(fontSize: 11, color: c.textMuted)),
+                    child: Container(
+                      key: const ValueKey('add-to-map-drag'),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(color: c.accentLight, border: Border.all(color: c.accent), borderRadius: BorderRadius.circular(6)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.drag_indicator, size: 16, color: c.accent),
+                        const SizedBox(width: 3),
+                        Text(en ? 'Drag' : '끌어 놓기', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.accent)),
+                      ]),
+                    ),
                   ),
                 ),
               ]),

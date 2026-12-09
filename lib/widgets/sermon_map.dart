@@ -587,7 +587,7 @@ class _SermonMapViewState extends State<SermonMapView> {
             content: SizedBox(
               width: 420,
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(ko ? '설계도를 뼈대로, 카드의 자료를 재료로 이어지는 설교문을 씁니다. 쓴 글은 초안 끝에 붙습니다.' : 'Writes a sermon from this map; appended to the draft.',
+                Text(ko ? '마인드맵을 뼈대로, 카드의 자료를 재료로 이어지는 설교문을 씁니다. 쓴 글은 설교문작성 탭 글 끝에 붙습니다.' : 'Writes a sermon from this map; appended to the draft.',
                     style: TextStyle(fontSize: 12, color: c.textMuted, height: 1.5)),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(

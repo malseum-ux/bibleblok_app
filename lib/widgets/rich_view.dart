@@ -7,12 +7,15 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 
 import '../services/rich_doc.dart';
 import '../theme/app_colors.dart';
 import 'selection_edit_box.dart';
+import 'sermon_map.dart' show MapTextDrag;
 
 /// 웹 .plain-view p { margin: 0 0 1em } · line-height 1.8 과 같은 모양
 DefaultStyles richStyles(BuildContext context, double fontSize) {
@@ -117,6 +120,8 @@ class RichViewState extends State<RichView> {
   StreamSubscription? _docSub;
   Offset? _pointerDown;
   OverlayEntry? _editBox;
+  final _editorKey = GlobalKey<EditorState>();
+  TextSelection? _lastSel;
 
   @override
   void initState() {
@@ -139,6 +144,10 @@ class RichViewState extends State<RichView> {
 
   void _onControllerChange() {
     if (widget.showToolbar && mounted) setState(() {}); // 도구 막대의 눌림 표시
+    // 끌어 넣을 글이 고른 글과 같도록
+    if (!widget.showToolbar && widget.selectionEdit?.onAddToMap != null && controller.selection != _lastSel && mounted) {
+      setState(() => _lastSel = controller.selection);
+    }
   }
 
   void _onDocChange() {
@@ -313,6 +322,55 @@ class RichViewState extends State<RichView> {
     }
   }
 
+  // ── 고른 글을 잡고 끌어 마인드맵에 넣기 ─────────────────────────────────────
+
+  /// 이 자리(화면 좌표)가 지금 고른 글 위인가
+  bool _onSelection(Offset global) {
+    final sel = controller.selection;
+    if (sel.isCollapsed) return false;
+    final editor = _editorKey.currentState?.renderEditor;
+    if (editor == null || !editor.attached) return false;
+    final pos = editor.getPositionForOffset(global).offset;
+    return pos >= sel.start && pos < sel.end;
+  }
+
+  String get _selectedText {
+    final sel = controller.selection;
+    final plain = controller.document.toPlainText();
+    if (sel.isCollapsed || sel.end > plain.length) return '';
+    return plain.substring(sel.start, sel.end).trim();
+  }
+
+  /// 고른 글 위에서만 손이 닿는 투명한 층 — 그 위를 누르고 끌면 마인드맵으로 가져간다
+  Widget _selectionDragLayer(AppColors c, SelectionEditConfig cfg) => _HitWhen(
+        test: _onSelection,
+        child: Listener(
+          // 고른 글 위에서도 바퀴로 글이 내려가게
+          onPointerSignal: (e) {
+            if (e is PointerScrollEvent && _scroll.hasClients) {
+              final p = _scroll.position;
+              _scroll.jumpTo((p.pixels + e.scrollDelta.dy).clamp(p.minScrollExtent, p.maxScrollExtent));
+            }
+          },
+          child: Draggable<Object>(
+            key: const ValueKey('selection-drag'),
+            data: MapTextDrag(_selectedText, cfg.mapSource),
+            dragAnchorStrategy: pointerDragAnchorStrategy,
+            onDragStarted: _closeEditBox,
+            feedback: Material(
+              color: Colors.transparent,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 240),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(color: c.bg, border: Border.all(color: c.accent), borderRadius: BorderRadius.circular(5)),
+                child: Text(_selectedText, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c.text)),
+              ),
+            ),
+            child: const MouseRegion(cursor: SystemMouseCursors.grab, child: ColoredBox(color: Colors.transparent, child: SizedBox.expand())),
+          ),
+        ),
+      );
+
   // ── 도구 막대 ────────────────────────────────────────────────────────────
 
   Map<String, Attribute> get _selAttrs => controller.getSelectionStyle().attributes;
@@ -431,6 +489,7 @@ class RichViewState extends State<RichView> {
         focusNode: focusNode,
         scrollController: _scroll,
         config: QuillEditorConfig(
+          editorKey: _editorKey,
           padding: widget.padding,
           autoFocus: widget.autoFocus,
           expands: true,
@@ -442,10 +501,14 @@ class RichViewState extends State<RichView> {
         ),
       ),
     );
-    if (!widget.showToolbar) return editor;
+    final cfg = widget.selectionEdit;
+    final body = cfg != null && cfg.onAddToMap != null && !widget.editable
+        ? Stack(children: [Positioned.fill(child: editor), Positioned.fill(child: _selectionDragLayer(c, cfg))])
+        : editor;
+    if (!widget.showToolbar) return body;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _toolbar(c),
-      Expanded(child: editor),
+      Expanded(child: body),
     ]);
   }
 }
@@ -462,4 +525,27 @@ class _SlashPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// test 가 참인 자리에서만 눌림을 받는 상자 (나머지는 아래로 그냥 지나간다)
+class _HitWhen extends SingleChildRenderObjectWidget {
+  final bool Function(Offset global) test;
+  const _HitWhen({required this.test, super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderHitWhen(test);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHitWhen renderObject) => renderObject.test = test;
+}
+
+class _RenderHitWhen extends RenderProxyBox {
+  bool Function(Offset global) test;
+  _RenderHitWhen(this.test);
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!size.contains(position) || !test(localToGlobal(position))) return false;
+    return super.hitTest(result, position: position);
+  }
 }

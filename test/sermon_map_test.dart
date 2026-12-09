@@ -99,6 +99,15 @@ void main() {
     expect(item.draft, contains('1. 서론'));
     expect(find.byType(SermonMapView), findsNothing);
     expect(store.items['sermon']!.single.map, isNotNull);
+    // 설교문작성 탭에서 마인드맵 함께 보기 — 왼쪽 마인드맵, 오른쪽 설교문
+    expect(find.text('설교문작성'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('draft-map-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SermonMapView), findsOneWidget);
+    expect(find.byKey(const ValueKey('draft-view')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('draft-map-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SermonMapView), findsNothing);
   });
 
   Future<SermonMap> pumpMap(WidgetTester tester, {String layout = 'right'}) async {

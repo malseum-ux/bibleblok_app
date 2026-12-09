@@ -77,7 +77,8 @@ class _StepViewState extends ConsumerState<StepView> {
   double leftPct = 50;
   bool stepPanelVisible = true;
   String mobilePanel = 'result'; // result | map | draft (휴대폰 폭)
-  String rightTab = 'draft'; // 오른쪽 창: map(설계도) | draft(초안)
+  String rightTab = 'draft'; // 오른쪽 창: map(마인드맵) | draft(설교문작성)
+  bool draftMapOpen = false; // 설교문작성 탭에서 마인드맵을 왼쪽에 함께 보기
   late final SermonMap sermonMap = SermonMap.fromJson(item.map);
   Timer? mapTimer;
   Timer? draftTimer;
@@ -573,7 +574,7 @@ class _StepViewState extends ConsumerState<StepView> {
         Container(
           decoration: BoxDecoration(color: c.bgSidebar, border: Border(bottom: BorderSide(color: c.border))),
           child: Row(children: [
-            for (final (key, label) in en ? const [('result', 'AI Result'), ('map', 'Map'), ('draft', 'Draft')] : const [('result', 'AI 결과'), ('map', '설계도'), ('draft', '설교 초안')])
+            for (final (key, label) in en ? const [('result', 'AI Result'), ('map', 'Mind Map'), ('draft', 'Write')] : const [('result', 'AI 결과'), ('map', '마인드맵'), ('draft', '설교문작성')])
               Expanded(
                 child: InkWell(
                   onTap: () => setState(() {
@@ -852,7 +853,16 @@ class _StepViewState extends ConsumerState<StepView> {
       onPasteOutline: pasteOutline,
       onAiWrite: writeSermonFromMap,
     );
-    Widget body() => rightTab == 'map' ? mapView : _draftBody(c);
+    Widget body() {
+      if (rightTab == 'map') return mapView;
+      if (widget.isMobile || !draftMapOpen) return _draftBody(c);
+      // 마인드맵(왼쪽)과 설교문(오른쪽)을 나란히
+      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(child: mapView),
+        VerticalDivider(width: 1, thickness: 1, color: c.border),
+        Expanded(child: _draftBody(c)),
+      ]);
+    }
     if (widget.isMobile) return body();
     Widget tabBtn(String key, String label) => InkWell(
           key: ValueKey('right-tab-$key'),
@@ -867,7 +877,18 @@ class _StepViewState extends ConsumerState<StepView> {
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(color: c.bgSidebar, border: Border(bottom: BorderSide(color: c.border))),
-        child: Row(children: [tabBtn('map', ko ? '설계도' : 'Map'), tabBtn('draft', ko ? '초안' : 'Draft')]),
+        child: Row(children: [
+          tabBtn('map', ko ? '마인드맵' : 'Mind Map'),
+          tabBtn('draft', ko ? '설교문작성' : 'Write'),
+          const Spacer(),
+          if (rightTab == 'draft')
+            SmallButton(
+              key: const ValueKey('draft-map-toggle'),
+              label: ko ? '마인드맵 함께 보기' : 'Show mind map',
+              active: draftMapOpen,
+              onPressed: () => setState(() => draftMapOpen = !draftMapOpen),
+            ),
+        ]),
       ),
       Expanded(child: body()),
     ]);
@@ -880,25 +901,15 @@ class _StepViewState extends ConsumerState<StepView> {
         if (draftEditing) setState(() => draftEditing = false);
       },
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
-          height: 46,
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.border))),
-          child: Row(children: [
-            // 휴대폰 폭이거나 초안창이 좁으면 자리가 모자라 제목을 숨긴다
-            if (!widget.isMobile && MediaQuery.sizeOf(context).width >= 1500) ...[
-              Text((ko ? '설교문 초안' : 'Sermon Draft').toUpperCase(),
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.7, color: c.textMuted)),
-              const SizedBox(width: 18),
-            ],
-            Expanded(
-              child: TextField(
+        // 좁으면(마인드맵과 나란히 볼 때) 키워드 칸을 윗줄, 단추들을 아랫줄로
+        LayoutBuilder(builder: (context, box) {
+          final keyword = TextField(
                 controller: keywordCtrl,
                 style: TextStyle(fontSize: 12, color: c.text),
                 decoration: appInputDecoration(context, hint: ko ? '키워드 지시어 (예: 청년 대상)' : 'Keyword directive',
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
-              ),
-            ),
+              );
+          final buttons = <Widget>[
             SizedBox(width: widget.isMobile ? 8 : 18),
             Opacity(
               opacity: draftHasContent ? 1 : 0.4,
@@ -950,8 +961,34 @@ class _StepViewState extends ConsumerState<StepView> {
             UndoButton(icon: Icons.undo, enabled: draftHistory.canUndo, onPressed: () => applyDraftHistory(draftHistory.undo)),
             const SizedBox(width: 8),
             UndoButton(icon: Icons.redo, enabled: draftHistory.canRedo, onPressed: () => applyDraftHistory(draftHistory.redo)),
-          ]),
-        ),
+          ];
+          if (widget.isMobile || box.maxWidth >= 600) {
+        Container(
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.border))),
+            child: Row(children: [
+            // 휴대폰 폭이거나 초안창이 좁으면 자리가 모자라 제목을 숨긴다
+            if (!widget.isMobile && MediaQuery.sizeOf(context).width >= 1500) ...[
+              Text((ko ? '설교문 초안' : 'Sermon Draft').toUpperCase(),
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.7, color: c.textMuted)),
+              const SizedBox(width: 18),
+            ],
+              Expanded(child: keyword),
+              ...buttons,
+            ]),
+          );
+          }
+          return Container(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.border))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(height: 30, child: keyword),
+              const SizedBox(height: 6),
+              SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: buttons.skip(1).toList())),
+            ]),
+          );
+        }),
         if (slashHelpOpen) SlashHelpPanel(lang: lang),
         Expanded(
           child: draftEditing
