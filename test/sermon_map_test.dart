@@ -93,7 +93,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('다윗 가정의 비극.'), findsOneWidget);
     // 개요로 붙이기 → 초안 탭으로 가서 초안 끝에 들어간다
-    await tester.tap(find.text('개요로 붙이기'));
+    await tester.tap(find.text('설교문 개요로 붙이기'));
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
     expect(item.draft, contains('1. 서론'));

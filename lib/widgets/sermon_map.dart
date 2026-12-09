@@ -690,7 +690,7 @@ class _SermonMapViewState extends State<SermonMapView> {
               ),
             ],
             tool(ko ? '+ 본론 더하기' : '+ Point', _addBody),
-            tool(ko ? '개요로 붙이기' : 'Paste outline', map.isEmpty ? null : widget.onPasteOutline),
+            tool(ko ? '설교문 개요로 붙이기' : 'Paste outline', map.isEmpty ? null : widget.onPasteOutline),
             tool(widget.aiBusy ? (ko ? '쓰는 중...' : 'Writing...') : (ko ? 'AI로 풀어 쓰기' : 'Write with AI'), map.isEmpty || widget.aiBusy ? null : _askAiWrite,
                 accent: true),
           ]),
