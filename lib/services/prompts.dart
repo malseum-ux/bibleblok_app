@@ -222,3 +222,7 @@ Future<String> writeFromMap(String outline, String? target, int chars, String? p
 
 Future<String> refineDraft(String draft, String lang, String? bible, ChunkCallback? onChunk) =>
     streamKind('refineDraft', {'draft': draft, 'lang': lang, 'bible': bible}, onChunk);
+
+/// 설교 원고 → 십자말풀이 낱말 후보 (JSON 글: {"words":[{word, clue, point}]})
+Future<String> crossWordsFromDraft(String draft, String? passage, String? title, String lang, String? bible, ChunkCallback? onChunk, {int count = 24}) =>
+    streamKind('crossWords', {'draft': draft, 'passage': passage, 'title': title, 'lang': lang, 'bible': bible, 'count': count}, onChunk);

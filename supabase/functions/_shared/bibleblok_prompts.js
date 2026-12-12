@@ -859,6 +859,36 @@ ${outline}`
   return { prompt, systemExtra: '' }
 }
 
+function buildCrossWords({ draft = '', title = '', passage = '', count = 24, lang, bible }) {
+  const n = Math.max(10, Math.min(40, Number(count) || 24))
+  const bibleRef = bible || '개역개정'
+  const prompt = `설교 원고로 회중이 설교를 들으며 함께 푸는 "설교 십자말풀이"를 만들려고 합니다.
+원고에서 십자말풀이에 넣을 낱말 후보 ${n}개를 고르세요. 앱이 이 가운데 10~15개를 골라 가로세로로 엇갈려 판을 짭니다.
+
+[낱말 고르기]
+- 단락마다 1~2개씩, 설교의 흐름(원고 순서) 그대로 차례대로 고르세요. 서론의 낱말이 맨 앞, 결론의 낱말이 맨 뒤입니다.
+- 그 단락의 주요 낱말, 맥락에서 중요한 낱말, 성경의 낱말(인물·장소·핵심 용어)을 고르세요.
+- 한글 2~5글자 명사 하나. 띄어쓰기·문장부호·영어·숫자 없이. 같은 낱말은 한 번만.
+- 판에서 엇갈리려면 다른 낱말과 같은 글자를 함께 가져야 합니다. 비슷하게 중요하면 다른 후보와 같은 글자가 있는 낱말을 고르세요.
+
+[열쇠(clue)]
+- 회중이 설교를 들으면 맞힐 수 있도록, 원고의 내용과 문장을 바탕으로 한 문장. 정답 낱말은 열쇠에 쓰지 마세요.
+- 성경 구절을 쓰면 ${bibleRef} 표현으로.
+
+[요점(point)]
+- 그 낱말이 나온 단락의 요점을 1~2문장으로. 화면에 크게 띄울 글이니 짧고 또렷하게.
+
+[출력]
+설명이나 머리말 없이 JSON 하나만 쓰세요.
+{"words":[{"word":"아브라함","clue":"…","point":"…"}]}
+
+[설교] ${title || ''} (${passage || ''})
+
+[원고]
+${draft}`
+  return { prompt, systemExtra: '' }
+}
+
 function buildRefineDraft({ draft, lang, bible }) {
 
   const bibleRef = bible || (lang === 'en' ? 'ESV' : '개역개정')
@@ -921,6 +951,7 @@ const KINDS = {
   selectionEdit: { build: buildSelectionEdit },
   mapToDraft: { build: buildMapToDraft },
   refineDraft: { build: buildRefineDraft },
+  crossWords: { build: buildCrossWords, noBaseSystem: true },
   lectionary: { build: buildLectionary, stream: false, maxTokens: 200, noBaseSystem: true },
 }
 

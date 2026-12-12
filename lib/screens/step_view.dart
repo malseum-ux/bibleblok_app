@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants.dart';
+import '../models/cross_puzzle.dart';
 import '../models/item.dart';
 import '../providers/app_state.dart';
 import '../providers/plan.dart';
@@ -19,6 +20,7 @@ import '../services/store.dart';
 import '../services/text_history.dart';
 import '../theme/app_colors.dart';
 import '../widgets/forms.dart';
+import '../widgets/cross_view.dart';
 import '../widgets/rich_view.dart';
 import '../widgets/sermon_map.dart';
 import '../widgets/step_widgets.dart';
@@ -77,10 +79,12 @@ class _StepViewState extends ConsumerState<StepView> {
   double leftPct = 50;
   bool stepPanelVisible = true;
   String mobilePanel = 'result'; // result | map | draft (휴대폰 폭)
-  String rightTab = 'draft'; // 오른쪽 창: map(마인드맵) | draft(설교문작성)
+  String rightTab = 'draft'; // 오른쪽 창: map(마인드맵) | draft(설교문작성) | cross(십자말풀이)
   bool draftMapOpen = false; // 설교문작성 탭에서 마인드맵을 왼쪽에 함께 보기
   late final SermonMap sermonMap = SermonMap.fromJson(item.map);
   Timer? mapTimer;
+  late final CrossPuzzle crossPuzzle = CrossPuzzle.fromJson(item.cross);
+  Timer? crossTimer;
   Timer? draftTimer;
   Timer? resultEditTimer;
 
@@ -113,6 +117,7 @@ class _StepViewState extends ConsumerState<StepView> {
     draftTimer?.cancel();
     resultEditTimer?.cancel();
     mapTimer?.cancel();
+    crossTimer?.cancel();
     draftHistory.dispose();
     resultHistory.dispose();
     keywordCtrl.dispose();
@@ -286,6 +291,13 @@ class _StepViewState extends ConsumerState<StepView> {
     item.map = sermonMap.toJson();
     mapTimer?.cancel();
     mapTimer = Timer(const Duration(milliseconds: 500), () => store.saveItem(item));
+  }
+
+  /// 십자말풀이가 바뀌면 설교 파일에 함께 저장 (잠깐 모았다가)
+  void saveCross() {
+    item.cross = crossPuzzle.toJson();
+    crossTimer?.cancel();
+    crossTimer = Timer(const Duration(milliseconds: 500), () => store.saveItem(item));
   }
 
   /// 단계 글에서 고른 부분을 설계도 가지에 카드로
@@ -574,7 +586,7 @@ class _StepViewState extends ConsumerState<StepView> {
         Container(
           decoration: BoxDecoration(color: c.bgSidebar, border: Border(bottom: BorderSide(color: c.border))),
           child: Row(children: [
-            for (final (key, label) in en ? const [('result', 'AI Result'), ('map', 'Mind Map'), ('draft', 'Write')] : const [('result', 'AI 결과'), ('map', '마인드맵'), ('draft', '설교문작성')])
+            for (final (key, label) in en ? const [('result', 'AI Result'), ('map', 'Mind Map'), ('draft', 'Write'), ('cross', 'Crossword')] : const [('result', 'AI 결과'), ('map', '마인드맵'), ('draft', '설교문작성'), ('cross', '십자말')])
               Expanded(
                 child: InkWell(
                   onTap: () => setState(() {
@@ -855,6 +867,18 @@ class _StepViewState extends ConsumerState<StepView> {
     );
     Widget body() {
       if (rightTab == 'map') return mapView;
+      if (rightTab == 'cross') {
+        return CrossView(
+          key: const ValueKey('cross-view'),
+          puzzle: crossPuzzle,
+          lang: lang,
+          bible: widget.bible,
+          title: item.title,
+          passage: item.passage,
+          draftText: () => stripHtml(draftHistory.text),
+          onChanged: saveCross,
+        );
+      }
       if (widget.isMobile || !draftMapOpen) return _draftBody(c);
       // 마인드맵(왼쪽)과 설교문(오른쪽)을 나란히
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -880,6 +904,7 @@ class _StepViewState extends ConsumerState<StepView> {
         child: Row(children: [
           tabBtn('map', ko ? '마인드맵' : 'Mind Map'),
           tabBtn('draft', ko ? '설교문작성' : 'Write'),
+          tabBtn('cross', ko ? '십자말풀이' : 'Crossword'),
           const Spacer(),
           if (rightTab == 'draft')
             SmallButton(
