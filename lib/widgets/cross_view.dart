@@ -57,6 +57,7 @@ class CrossViewState extends State<CrossView> {
   String busyText = '';
   String? message;
   Timer? _relayout;
+  String _lastLinkInfo = '';
 
   @override
   void dispose() {
@@ -119,6 +120,10 @@ class CrossViewState extends State<CrossView> {
       });
       final cores = parseCrossWords(text);
       if (cores.isEmpty) throw Exception(ko ? '낱말을 받지 못했습니다' : 'No words');
+      // 중심 낱말은 10개까지 — 넘치면 나머지는 잇는 낱말 후보로
+      for (var i = 10; i < cores.length; i++) {
+        cores[i].core = false;
+      }
       await _connect(numbered, cores);
     } catch (e) {
       if (mounted) setState(() => message = '${ko ? '낱말 고르기 실패' : 'Failed'}: $e');
@@ -145,24 +150,38 @@ class CrossViewState extends State<CrossView> {
   }
 
   /// 잇는 낱말을 최대 3번 받아 판을 잇고, 쓴 낱말만 남겨 설교 순서로 늘어놓는다
+  /// 앱이 "판의 글자|이어야 할 글자" 짝을 정해 묻고, AI 는 두 글자를 다 가진 낱말만 고른다
   Future<void> _connect(String numbered, List<CrossWord> start) async {
     final words = [...start];
     var b = layoutCross(words);
+    var received = 0, accepted = 0, asked = 0;
     for (var round = 1; round <= 3; round++) {
       final missing = [for (final w in words) if (w.on && w.core && b.skipped.contains(w)) w];
       if (missing.isEmpty && b.placed.length >= kCrossMinWords) break;
-      final (grid, need) = crossNeeds(b, words);
+      final pairs = crossPairs(b, words);
+      final (grid, _) = crossNeeds(b, words);
+      // 중심 낱말이 다 들어갔는데 판이 작으면 판의 글자로 촘촘하게
+      final singles = missing.isEmpty ? grid : const <String>[];
+      if (pairs.isEmpty && singles.isEmpty) break;
+      asked++;
       if (mounted) setState(() => busyText = ko ? '판을 잇는 낱말을 찾는 중... ($round/3)' : 'Finding linking words... ($round/3)');
-      final text = await crossBridgeWords(numbered, widget.passage, widget.title, widget.bible, grid, need,
+      final text = await crossPairWords(numbered, widget.passage, widget.title, widget.bible, pairs, singles,
           [for (final w in words) CrossWord.cleanWord(w.word)], null);
       final have = {for (final w in words) CrossWord.cleanWord(w.word)};
-      final useful = {...grid, ...need};
+      final useful = {...grid, for (final w in missing) ...w.letters};
       for (final w in parseCrossWords(text, core: false)) {
+        received++;
         // 판이나 이어야 할 글자를 하나라도 가진 낱말만
-        if (have.add(CrossWord.cleanWord(w.word)) && w.letters.length >= 2 && w.letters.any(useful.contains)) words.add(w);
+        if (have.add(CrossWord.cleanWord(w.word)) && w.letters.length >= 2 && w.letters.any(useful.contains)) {
+          words.add(w);
+          accepted++;
+        }
       }
       b = layoutCross(words);
     }
+    _lastLinkInfo = ko
+        ? ' (잇는 낱말: AI에 $asked번 물어 $received개 받음, 글자가 맞는 $accepted개 가운데 판에 ${b.placed.where((pl) => !pl.w.core).length}개 씀)'
+        : ' (asked $asked×, got $received, usable $accepted)';
     // 판에 쓴 낱말 + 못 들어간 중심 낱말만 남기고, 단락 순서로 (같은 단락은 중심 낱말 먼저)
     final used = {for (final pl in b.placed) pl.w};
     final keep = [for (final w in words) if (used.contains(w) || (w.core && w.on) || !w.on) w];
@@ -184,8 +203,8 @@ class CrossViewState extends State<CrossView> {
       final coresIn = board.placed.where((pl) => pl.w.core).length;
       final links = board.placed.length - coresIn;
       message = ko
-          ? '중심 낱말 $cores개 가운데 $coresIn개를 잇는 낱말 $links개로 이어 판 하나를 만들었습니다.${coresIn < cores ? ' 못 들어간 낱말은 [판 잇기]로 다시 찾아볼 수 있습니다.' : ''}'
-          : '$coresIn of $cores key words linked with $links linking words.';
+          ? '중심 낱말 $cores개 가운데 $coresIn개를 잇는 낱말 $links개로 이어 판 하나를 만들었습니다.${coresIn < cores ? ' 못 들어간 낱말은 [판 잇기]로 다시 찾아볼 수 있습니다.' : ''}$_lastLinkInfo'
+          : '$coresIn of $cores key words linked with $links linking words.$_lastLinkInfo';
     });
   }
 

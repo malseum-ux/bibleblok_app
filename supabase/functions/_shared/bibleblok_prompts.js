@@ -926,6 +926,39 @@ ${draft}`
   return { prompt, systemExtra: '' }
 }
 
+function buildCrossPairs({ draft = '', title = '', passage = '', pairs = [], singles = [], exclude = [], bible }) {
+  const bibleRef = bible || '개역개정'
+  const ps = (Array.isArray(pairs) ? pairs : []).join('  ')
+  const ss = (Array.isArray(singles) ? singles : []).join(', ')
+  const ex = (Array.isArray(exclude) ? exclude : []).join(', ')
+  const prompt = `설교 십자말풀이 판을 잇는 낱말을 찾습니다.
+
+[글자 짝] ${ps || '없음'}
+위 글자 짝(앞글자|뒷글자)마다, 두 글자를 모두 그대로 가진 실제 우리말 낱말이 있으면 하나씩 쓰세요. 글자 순서는 상관없습니다.
+- 예: 산|재 → 재산, 과|사 → 사과, 은|혜 → 은혜, 람|사 → 사람
+- 받침까지 같은 음절이어야 합니다. 없는 짝은 건너뛰세요. 억지로 만든 말은 쓰지 마세요.
+${ss ? `\n[한 글자] ${ss}\n위 글자 가운데 하나를 가진 낱말도 몇 개 더해 주세요 (판을 촘촘하게 할 낱말).\n` : ''}
+[고르는 법]
+- 한글 2~4글자 명사. 띄어쓰기·문장부호·영어·숫자 없이.
+- 같은 짝에 여러 낱말이 가능하면 이 설교·본문·성경과 가까운 낱말, 교회에서 쓰기 알맞은 낱말을 고르세요.
+- 이미 쓴 낱말은 빼세요: ${ex || '없음'}
+- 모두 합쳐 40개까지.
+
+[열쇠(clue)] 원고 내용에 기대어 한 문장으로. 원고와 관련이 적은 낱말이면 뜻풀이로. 정답 낱말은 쓰지 마세요. 성경 구절은 ${bibleRef} 표현으로.
+[요점(point)] 관련된 원고 단락의 요점 1~2문장.
+[단락(para)] 관련된 원고 단락 번호 (원고의 [번호]).
+
+[출력]
+설명이나 머리말 없이 JSON 하나만 쓰세요.
+{"words":[{"word":"재산","pair":"산|재","clue":"…","point":"…","para":1}]}
+
+[설교] ${title || ''} (${passage || ''})
+
+[원고]
+${draft}`
+  return { prompt, systemExtra: '' }
+}
+
 function buildRefineDraft({ draft, lang, bible }) {
 
   const bibleRef = bible || (lang === 'en' ? 'ESV' : '개역개정')
@@ -990,6 +1023,7 @@ const KINDS = {
   refineDraft: { build: buildRefineDraft },
   crossWords: { build: buildCrossWords, noBaseSystem: true },
   crossBridge: { build: buildCrossBridge, noBaseSystem: true },
+  crossPairs: { build: buildCrossPairs, noBaseSystem: true },
   lectionary: { build: buildLectionary, stream: false, maxTokens: 200, noBaseSystem: true },
 }
 

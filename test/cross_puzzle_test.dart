@@ -86,4 +86,17 @@ void main() {
     final out = Platform.environment['CROSS_PPTX_OUT'];
     if (out != null) File(out).writeAsBytesSync(bytes);
   });
+
+  test('글자 짝: 판의 글자|못 들어간 낱말 글자, 그 짝의 낱말로 잇는다 (감람산 → 재산 → 재림)', () {
+    final words = [CrossWord(word: '감람산'), CrossWord(word: '재림')];
+    final b = layoutCross(words);
+    expect(b.skipped.length, 1);
+    final pairs = crossPairs(b, words);
+    // 판에 놓인 낱말의 글자가 앞, 못 들어간 낱말의 글자가 뒤
+    expect(pairs, anyOf(containsAll(['산|재', '감|림']), containsAll(['재|산', '림|감'])));
+    // AI 가 '산|재' 짝으로 '재산'을 주면
+    final b2 = layoutCross([...words, CrossWord(word: '재산', core: false)]);
+    expect(b2.skipped, isEmpty);
+    expect(connected(b2), isTrue);
+  });
 }

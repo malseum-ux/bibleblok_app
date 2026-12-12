@@ -233,3 +233,10 @@ Future<String> crossBridgeWords(String draft, String? passage, String? title, St
     streamKind('crossBridge', {
       'draft': draft, 'passage': passage, 'title': title, 'bible': bible, 'grid': grid, 'need': need, 'exclude': exclude, 'count': count,
     }, onChunk);
+
+/// 글자 짝("산|재")마다 두 글자를 다 가진 낱말 — singles: 판을 촘촘하게 할 한 글자들
+Future<String> crossPairWords(String draft, String? passage, String? title, String? bible, List<String> pairs, List<String> singles, List<String> exclude,
+        ChunkCallback? onChunk) =>
+    streamKind('crossPairs', {
+      'draft': draft, 'passage': passage, 'title': title, 'bible': bible, 'pairs': pairs, 'singles': singles, 'exclude': exclude,
+    }, onChunk);

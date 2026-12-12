@@ -338,6 +338,36 @@ _Try _grow(CrossWord start, List<CrossWord> cores, List<CrossWord> pool, int max
   return (grid, missing);
 }
 
+/// AI 에게 물을 글자 짝 "판의 글자|이어야 할 글자" — 못 들어간 낱말마다 고르게 섞어 [max]개까지
+List<String> crossPairs(CrossBoard board, List<CrossWord> words, {int max = 120}) {
+  // 판에서 아직 한 방향만 쓰는 칸의 글자 (엇갈려 놓일 수 있는 글자)
+  final dirs = <(int, int), Set<bool>>{};
+  for (final p in board.placed) {
+    for (final c in p.cells) {
+      (dirs[c] ??= {}).add(p.across);
+    }
+  }
+  final open = <String>{for (final e in board.letters.entries) if ((dirs[e.key]?.length ?? 0) < 2) e.value}.toList();
+  final missing = [for (final w in words) if (w.on && w.core && board.skipped.contains(w)) w];
+  final perWord = [
+    for (final w in missing) [for (final m in {...w.letters}) for (final g in open) if (g != m) '$g|$m'],
+  ];
+  final out = <String>[];
+  final seen = <String>{};
+  for (var i = 0; out.length < max; i++) {
+    var any = false;
+    for (final list in perWord) {
+      if (i < list.length) {
+        any = true;
+        if (seen.add(list[i])) out.add(list[i]);
+        if (out.length >= max) break;
+      }
+    }
+    if (!any) break;
+  }
+  return out;
+}
+
 // ── 슬라이드 모양 ────────────────────────────────────────────────────────
 
 /// 슬라이드·판 모양 — 사용자가 정하고 이름 붙여 저장해 둔다
