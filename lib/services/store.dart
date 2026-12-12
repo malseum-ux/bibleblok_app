@@ -216,6 +216,9 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 파일만 쓰고 화면은 다시 그리지 않는다 — 메모판처럼 치는 중에 자주 저장하는 곳에서 (한글 조합이 끊기지 않게)
+  Future<void> saveItemQuiet(Item item) => _write(item);
+
   Future<void> saveStep(Item item, int index, String content) async {
     item.steps[index] = content;
     await _write(item);

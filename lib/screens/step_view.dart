@@ -85,6 +85,7 @@ class _StepViewState extends ConsumerState<StepView> {
   Timer? mapTimer;
   late final CrossPuzzle crossPuzzle = CrossPuzzle.fromJson(item.cross);
   Timer? crossTimer;
+  Store? _pendingStore;
   Timer? draftTimer;
   Timer? resultEditTimer;
 
@@ -116,6 +117,9 @@ class _StepViewState extends ConsumerState<StepView> {
   void dispose() {
     draftTimer?.cancel();
     resultEditTimer?.cancel();
+    // 아직 저장하지 못한 마인드맵·십자말풀이는 떠날 때 저장
+    // (떠날 때는 ref 를 쓸 수 없으니 저장을 미룰 때 잡아 둔 저장소로)
+    if ((mapTimer?.isActive ?? false) || (crossTimer?.isActive ?? false)) _pendingStore?.saveItemQuiet(item);
     mapTimer?.cancel();
     crossTimer?.cancel();
     draftHistory.dispose();
@@ -290,14 +294,17 @@ class _StepViewState extends ConsumerState<StepView> {
   void saveMap() {
     item.map = sermonMap.toJson();
     mapTimer?.cancel();
-    mapTimer = Timer(const Duration(milliseconds: 500), () => store.saveItem(item));
+    _pendingStore = store;
+    // 치기를 1.5초 멈추면 파일만 조용히 쓴다 (화면 전체를 다시 그리면 한글 자판이 빠진다)
+    mapTimer = Timer(const Duration(milliseconds: 1500), () => store.saveItemQuiet(item));
   }
 
   /// 십자말풀이가 바뀌면 설교 파일에 함께 저장 (잠깐 모았다가)
   void saveCross() {
     item.cross = crossPuzzle.toJson();
     crossTimer?.cancel();
-    crossTimer = Timer(const Duration(milliseconds: 500), () => store.saveItem(item));
+    _pendingStore = store;
+    crossTimer = Timer(const Duration(milliseconds: 1500), () => store.saveItemQuiet(item));
   }
 
   /// 단계 글에서 고른 부분을 설계도 가지에 카드로
