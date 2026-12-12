@@ -14,7 +14,13 @@ class CrossWord {
   String point;
   bool on;
 
-  CrossWord({this.word = '', this.clue = '', this.point = '', this.on = true});
+  /// 중심 낱말(원고에서 고른 낱말) — 아니면 판을 잇는 낱말
+  bool core;
+
+  /// 관련된 원고 단락 번호 (1부터, 모르면 0) — 목록 순서를 정할 때 쓴다
+  int para;
+
+  CrossWord({this.word = '', this.clue = '', this.point = '', this.on = true, this.core = true, this.para = 0});
 
   /// 칸에 들어갈 글자들 (띄어쓰기·문장부호 없이)
   List<String> get letters => [for (final r in cleanWord(word).runes) String.fromCharCode(r)];
@@ -26,9 +32,18 @@ class CrossWord {
         clue: '${j['clue'] ?? ''}',
         point: '${j['point'] ?? ''}',
         on: j['on'] != false,
+        core: j['core'] != false,
+        para: j['para'] is num ? (j['para'] as num).toInt() : 0,
       );
 
-  Map<String, dynamic> toJson() => {'word': word, 'clue': clue, 'point': point, if (!on) 'on': false};
+  Map<String, dynamic> toJson() => {
+        'word': word,
+        'clue': clue,
+        'point': point,
+        if (!on) 'on': false,
+        if (!core) 'core': false,
+        if (para > 0) 'para': para,
+      };
 }
 
 /// 판에 놓인 낱말
@@ -77,35 +92,36 @@ class CrossBoard {
   }
 }
 
-/// 한 판에 넣는 낱말 수 상한
+/// 한 판에 넣는 낱말 수
 const int kCrossMaxWords = 15;
+const int kCrossMinWords = 10;
 
-/// 낱말 목록(설교 순서) → 판. 여러 순서로 놓아 보고 가장 많이·작게 들어간 판을 고른다
-CrossBoard layoutCross(List<CrossWord> all, {int maxWords = kCrossMaxWords}) {
-  final words = [for (final w in all) if (w.on && w.letters.length >= 2) w];
-  // 같은 낱말 두 번은 한 번만
+/// 낱말 목록 → 하나로 이어진 판 (따로 떨어진 조각 없음).
+/// 중심 낱말(core)은 되도록 모두 넣고, 잇는 낱말은 중심 낱말을 잇는 데 필요한 만큼,
+/// 그리고 판이 [minWords]개가 될 때까지만 쓴다. 번호는 목록 순서(설교 순서).
+CrossBoard layoutCross(List<CrossWord> all, {int maxWords = kCrossMaxWords, int minWords = kCrossMinWords}) {
   final seen = <String>{};
-  final uniq = [for (final w in words) if (seen.add(CrossWord.cleanWord(w.word))) w];
-  if (uniq.isEmpty) return CrossBoard(0, 0, {}, [], [for (final w in all) if (w.on) w]);
+  final ok = [for (final w in all) if (w.on && w.letters.length >= 2 && seen.add(CrossWord.cleanWord(w.word))) w];
+  final cores = [for (final w in ok) if (w.core) w];
+  final pool = [for (final w in ok) if (!w.core) w];
+  if (ok.isEmpty) return CrossBoard(0, 0, {}, [], [for (final w in all) if (w.on) w]);
 
-  final orders = <List<CrossWord>>[
-    uniq,
-    [...uniq]..sort((a, b) => b.letters.length.compareTo(a.letters.length)),
-    [...uniq]..sort((a, b) => _shareScore(b, uniq).compareTo(_shareScore(a, uniq))),
-  ];
-  final rnd = math.Random(7);
-  for (var i = 0; i < 40; i++) {
-    orders.add([...uniq]..shuffle(rnd));
-  }
-
+  // 시작 낱말과 자리 고르기를 여러 가지로 바꿔 가며 짜 보고 가장 좋은 판
+  final starts = (cores.isNotEmpty ? cores : pool).take(8).toList();
   _Try? best;
-  for (final order in orders) {
-    final t = _place(order, maxWords);
-    if (best == null || t.betterThan(best)) best = t;
+  final rnd = math.Random(11);
+  final sw = Stopwatch()..start();
+  for (var round = 0; round < 12; round++) {
+    for (final s in starts) {
+      final t = _grow(s, cores, pool, maxWords, minWords, round == 0 ? null : rnd);
+      if (best == null || t.betterThan(best)) best = t;
+    }
+    // 중심 낱말이 다 들어갔고 충분하거나, 오래 걸리면 그만
+    if ((best!.cores == cores.length && best.placed.length >= math.min(minWords, ok.length)) || sw.elapsedMilliseconds > 700) break;
   }
   final b = best!;
 
-  // 좌표를 0부터로 옮기고, 설교 순서로 번호
+  // 좌표를 0부터로 옮기고, 목록(설교) 순서로 번호
   var minR = 1000000000, minC = 1000000000, maxR = -1000000000, maxC = -1000000000;
   for (final (r, c) in b.grid.keys) {
     minR = math.min(minR, r);
@@ -114,7 +130,7 @@ CrossBoard layoutCross(List<CrossWord> all, {int maxWords = kCrossMaxWords}) {
     maxC = math.max(maxC, c);
   }
   final placed = [for (final p in b.placed) Placed(p.w, p.row - minR, p.col - minC, p.across)];
-  placed.sort((x, y) => uniq.indexOf(x.w).compareTo(uniq.indexOf(y.w)));
+  placed.sort((x, y) => all.indexOf(x.w).compareTo(all.indexOf(y.w)));
   for (var i = 0; i < placed.length; i++) {
     placed[i].number = i + 1;
   }
@@ -123,20 +139,26 @@ CrossBoard layoutCross(List<CrossWord> all, {int maxWords = kCrossMaxWords}) {
   return CrossBoard(maxR - minR + 1, maxC - minC + 1, letters, placed, [for (final w in all) if (w.on && !inBoard.contains(w)) w]);
 }
 
-int _shareScore(CrossWord w, List<CrossWord> all) {
-  final mine = w.letters.toSet();
-  var n = 0;
-  for (final o in all) {
-    if (identical(o, w)) continue;
-    n += o.letters.where(mine.contains).length;
-  }
-  return n;
-}
-
 class _Try {
   final Map<(int, int), String> grid = {};
   final Map<(int, int), Set<bool>> dirs = {};
   final List<Placed> placed = [];
+
+  /// 엇갈린(함께 쓰는) 칸 수
+  int crossings = 0;
+
+  int get cores => placed.where((p) => p.w.core).length;
+
+  _Try copy() {
+    final t = _Try();
+    t.grid.addAll(grid);
+    for (final e in dirs.entries) {
+      t.dirs[e.key] = {...e.value};
+    }
+    t.placed.addAll(placed);
+    t.crossings = crossings;
+    return t;
+  }
 
   int get area => areaWith(const []);
 
@@ -157,10 +179,9 @@ class _Try {
     return (side * side).round() * 4 + w * h;
   }
 
-  /// 엇갈린(함께 쓰는) 칸 수 — 많을수록 이어진 판
-  int crossings = 0;
-
+  /// 중심 낱말을 많이 → 낱말 수가 많이 → 엇갈림이 많이 → 판이 작게
   bool betterThan(_Try o) {
+    if (cores != o.cores) return cores > o.cores;
     if (placed.length != o.placed.length) return placed.length > o.placed.length;
     if (crossings != o.crossings) return crossings > o.crossings;
     return area < o.area;
@@ -197,95 +218,124 @@ class _Try {
     }
     return cross;
   }
+
+  /// 이 낱말이 판과 엇갈려 놓일 수 있는 모든 자리
+  List<(Placed, int)> crossPlacements(CrossWord w) {
+    final out = <(Placed, int)>[];
+    final ls = w.letters;
+    final tried = <(int, int, bool)>{};
+    for (final p in placed) {
+      for (var i = 0; i < p.length; i++) {
+        final (r, c) = p.cell(i);
+        for (var j = 0; j < ls.length; j++) {
+          if (ls[j] != p.w.letters[i]) continue;
+          final across = !p.across;
+          final row = across ? r : r - j;
+          final col = across ? c - j : c;
+          if (!tried.add((row, col, across))) continue;
+          final cross = fits(w, row, col, across);
+          if (cross >= 1) out.add((Placed(w, row, col, across), cross));
+        }
+      }
+    }
+    return out;
+  }
 }
 
-_Try _place(List<CrossWord> order, int maxWords) {
+/// 낱말 하나에서 시작해 판을 키운다
+_Try _grow(CrossWord start, List<CrossWord> cores, List<CrossWord> pool, int maxWords, int minWords, math.Random? rnd) {
   final t = _Try();
-  final pending = [...order];
-  t.put(Placed(pending.removeAt(0), 0, 0, true));
-  var progress = true;
-  while (progress && pending.isNotEmpty && t.placed.length < maxWords) {
-    progress = false;
-    for (final w in [...pending]) {
-      if (t.placed.length >= maxWords) break;
-      final ls = w.letters;
-      Placed? bestP;
-      var bestScore = -1000000000; // (웹에서는 음수 비트 이동이 양수가 되므로 숫자로)
-      for (final p in t.placed) {
-        for (var i = 0; i < p.length; i++) {
-          final (r, c) = p.cell(i);
-          for (var j = 0; j < ls.length; j++) {
-            if (ls[j] != p.w.letters[i]) continue;
-            final across = !p.across;
-            final row = across ? r : r - j;
-            final col = across ? c - j : c;
-            final cross = t.fits(w, row, col, across);
-            if (cross < 1) continue;
-            // 겹침이 많고 판이 덜 커지는 자리
-            final cand = Placed(w, row, col, across);
-            final score = cross * 20 - t.areaWith(cand.cells);
-            if (score > bestScore) {
-              bestScore = score;
-              bestP = cand;
-            }
+  t.put(Placed(start, 0, 0, true));
+  final pending = [for (final w in cores) if (!identical(w, start)) w];
+  final unused = [for (final w in pool) if (!identical(w, start)) w];
+
+  // 가장 좋은 엇갈림 자리 (겹침 많이, 판 작게) — rnd 가 있으면 앞자리 몇 개 가운데 하나를 고른다
+  (Placed, int)? bestOf(_Try t, Iterable<CrossWord> words, {Set<(int, int)>? mustTouch}) {
+    final all = <(Placed, int)>[];
+    for (final w in words) {
+      for (final (pl, cross) in t.crossPlacements(w)) {
+        if (mustTouch != null && !pl.cells.any(mustTouch.contains)) continue;
+        all.add((pl, cross * 20 - t.areaWith(pl.cells)));
+      }
+    }
+    if (all.isEmpty) return null;
+    all.sort((a, b) => b.$2.compareTo(a.$2));
+    return rnd == null ? all.first : all[rnd.nextInt(math.min(3, all.length))];
+  }
+
+  while (pending.isNotEmpty && t.placed.length < maxWords) {
+    // 1. 중심 낱말이 바로 엇갈리면
+    final direct = bestOf(t, pending);
+    if (direct != null) {
+      t.put(direct.$1);
+      pending.remove(direct.$1.w);
+      continue;
+    }
+    // 2. 잇는 낱말 하나를 거쳐서
+    List<Placed>? link;
+    var linkScore = -1000000000;
+    if (t.placed.length + 2 <= maxWords) {
+      final want = {for (final c in pending) ...c.letters};
+      for (final b in unused) {
+        if (!b.letters.any(want.contains)) continue;
+        for (final (pb, _) in t.crossPlacements(b)) {
+          final t2 = t.copy()..put(pb);
+          final m = bestOf(t2, pending, mustTouch: pb.cells.toSet());
+          if (m != null && m.$2 - t2.area > linkScore) {
+            linkScore = m.$2 - t2.area;
+            link = [pb, m.$1];
           }
         }
       }
-      if (bestP != null) {
-        t.put(bestP);
-        pending.remove(w);
-        progress = true;
-      }
     }
-    // 아무 데도 엇갈려 놓을 수 없으면, 다음 낱말 하나를 판 옆에 따로 놓고 다시 엇갈려 본다
-    if (!progress && pending.isNotEmpty && t.placed.length < maxWords) {
-      final w = pending.first;
-      final alone = _placeAlone(t, w);
-      if (alone != null) {
-        t.put(alone);
-        pending.remove(w);
-        progress = true;
-      }
-    }
-  }
-  return t;
-}
-
-/// 다른 낱말과 닿지 않게 판이 가장 덜 커지는 빈자리
-Placed? _placeAlone(_Try t, CrossWord w) {
-  final len = w.letters.length;
-  final rs = t.grid.keys.map((k) => k.$1), cs = t.grid.keys.map((k) => k.$2);
-  final minR = rs.reduce(math.min), maxR = rs.reduce(math.max), minC = cs.reduce(math.min), maxC = cs.reduce(math.max);
-  Placed? best;
-  var bestArea = 1000000000;
-  for (final across in [true, false]) {
-    for (var r = minR - (across ? 2 : len + 1); r <= maxR + 2; r++) {
-      for (var c = minC - (across ? len + 1 : 2); c <= maxC + 2; c++) {
-        if (t.fits(w, r, c, across) != 0) continue;
-        // 기존 글자와 맞닿지(대각선 포함) 않게 한 칸 띄운다
-        var touch = false;
-        for (var i = 0; i < len && !touch; i++) {
-          final (cr, cc) = across ? (r, c + i) : (r + i, c);
-          for (var dr = -1; dr <= 1 && !touch; dr++) {
-            for (var dc = -1; dc <= 1; dc++) {
-              if (t.grid.containsKey((cr + dr, cc + dc))) {
-                touch = true;
-                break;
+    // 3. 잇는 낱말 둘을 거쳐서
+    if (link == null && t.placed.length + 3 <= maxWords) {
+      final want = {for (final c in pending) ...c.letters};
+      final second = [for (final b in unused) if (b.letters.any(want.contains)) b];
+      for (final b1 in unused) {
+        final b1Letters = b1.letters.toSet();
+        if (!second.any((b2) => !identical(b2, b1) && b2.letters.any(b1Letters.contains))) continue;
+        for (final (pb1, _) in t.crossPlacements(b1)) {
+          final t2 = t.copy()..put(pb1);
+          final touch1 = pb1.cells.toSet();
+          for (final b2 in second) {
+            if (identical(b2, b1)) continue;
+            for (final (pb2, _) in t2.crossPlacements(b2)) {
+              if (!pb2.cells.any(touch1.contains)) continue;
+              final t3 = t2.copy()..put(pb2);
+              final m = bestOf(t3, pending, mustTouch: pb2.cells.toSet());
+              if (m != null && m.$2 - t3.area > linkScore) {
+                linkScore = m.$2 - t3.area;
+                link = [pb1, pb2, m.$1];
               }
             }
           }
         }
-        if (touch) continue;
-        final cand = Placed(w, r, c, across);
-        final a = t.areaWith(cand.cells);
-        if (a < bestArea) {
-          bestArea = a;
-          best = cand;
-        }
       }
     }
+    if (link == null) break; // 남은 중심 낱말은 이을 길이 없다
+    for (final pl in link) {
+      t.put(pl);
+      pending.remove(pl.w);
+      unused.remove(pl.w);
+    }
   }
-  return best;
+
+  // 판이 작으면 잇는 낱말로 채운다
+  while (t.placed.length < minWords && t.placed.length < maxWords) {
+    final m = bestOf(t, unused);
+    if (m == null) break;
+    t.put(m.$1);
+    unused.remove(m.$1.w);
+  }
+  return t;
+}
+
+/// 아직 판에 못 들어간 중심 낱말을 잇는 데 필요한 글자 — (판의 글자, 이어야 할 글자)
+(List<String>, List<String>) crossNeeds(CrossBoard board, List<CrossWord> words) {
+  final grid = {...board.letters.values}.toList();
+  final missing = {for (final w in words) if (w.on && w.core && board.skipped.contains(w)) ...w.letters}.toList();
+  return (grid, missing);
 }
 
 // ── 슬라이드 모양 ────────────────────────────────────────────────────────

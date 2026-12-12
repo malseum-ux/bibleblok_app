@@ -223,6 +223,13 @@ Future<String> writeFromMap(String outline, String? target, int chars, String? p
 Future<String> refineDraft(String draft, String lang, String? bible, ChunkCallback? onChunk) =>
     streamKind('refineDraft', {'draft': draft, 'lang': lang, 'bible': bible}, onChunk);
 
-/// 설교 원고 → 십자말풀이 낱말 후보 (JSON 글: {"words":[{word, clue, point}]})
-Future<String> crossWordsFromDraft(String draft, String? passage, String? title, String lang, String? bible, ChunkCallback? onChunk, {int count = 24}) =>
+/// 설교 원고 → 십자말풀이 중심 낱말 (JSON 글: {"words":[{word, clue, point, para}]})
+Future<String> crossWordsFromDraft(String draft, String? passage, String? title, String lang, String? bible, ChunkCallback? onChunk, {int count = 8}) =>
     streamKind('crossWords', {'draft': draft, 'passage': passage, 'title': title, 'lang': lang, 'bible': bible, 'count': count}, onChunk);
+
+/// 판을 잇는 낱말 후보 — grid: 판의 글자, need: 이어야 할 글자, exclude: 이미 쓴 낱말
+Future<String> crossBridgeWords(String draft, String? passage, String? title, String? bible, List<String> grid, List<String> need, List<String> exclude,
+        ChunkCallback? onChunk, {int count = 30}) =>
+    streamKind('crossBridge', {
+      'draft': draft, 'passage': passage, 'title': title, 'bible': bible, 'grid': grid, 'need': need, 'exclude': exclude, 'count': count,
+    }, onChunk);

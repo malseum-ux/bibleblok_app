@@ -14,6 +14,10 @@ void main() {
     expect(ws.map((w) => w.word), ['아브라함', '약속']);
     expect(ws.first.clue, '믿음의 조상');
     expect(parseCrossWords('없음'), isEmpty);
+    // 잇는 낱말·단락 번호
+    final link = parseCrossWords('{"words":[{"word":"향약","clue":"c","point":"p","para":"3"}]}', core: false).single;
+    expect(link.core, isFalse);
+    expect(link.para, 3);
   });
 
   test('설교 파일에 십자말풀이가 저장되고 다시 읽힌다', () {

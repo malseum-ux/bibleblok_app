@@ -79,12 +79,21 @@ class CrossViewState extends State<CrossView> {
 
   // ── AI 로 낱말 고르기 ──
 
-  Future<void> pickWithAi() async {
+  /// 원고 — 단락마다 번호를 붙여 보낸다 (설교 순서를 지키도록)
+  String? _numberedDraft() {
     final draft = widget.draftText().trim();
     if (draft.isEmpty) {
       setState(() => message = ko ? '설교문작성 탭에 원고를 먼저 써 주세요.' : 'Write the sermon first.');
-      return;
+      return null;
     }
+    final paras = draft.split(RegExp(r'\n+')).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    return [for (var i = 0; i < paras.length; i++) '[${i + 1}] ${paras[i]}'].join('\n');
+  }
+
+  /// 원고에서 중심 낱말을 고르고, 잇는 낱말을 찾아 하나로 이어진 판을 만든다
+  Future<void> pickWithAi() async {
+    final numbered = _numberedDraft();
+    if (numbered == null) return;
     if (p.words.isNotEmpty) {
       final ok = await showDialog<bool>(
         context: context,
@@ -100,32 +109,84 @@ class CrossViewState extends State<CrossView> {
     }
     setState(() {
       busy = true;
-      busyText = ko ? '원고에서 낱말을 고르는 중...' : 'Picking words...';
+      busyText = ko ? '중심 낱말을 고르는 중...' : 'Picking key words...';
       message = null;
     });
     try {
-      // 단락마다 번호를 붙여 보낸다 (설교 순서를 지키도록)
-      final paras = draft.split(RegExp(r'\n+')).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
-      final numbered = [for (var i = 0; i < paras.length; i++) '[${i + 1}] ${paras[i]}'].join('\n');
       final text = await crossWordsFromDraft(numbered, widget.passage, widget.title, widget.lang, widget.bible, (t) {
         final n = RegExp(r'"word"').allMatches(t).length;
-        if (mounted) setState(() => busyText = ko ? '원고에서 낱말을 고르는 중... $n' : 'Picking words... $n');
+        if (mounted) setState(() => busyText = ko ? '중심 낱말을 고르는 중... $n' : 'Picking key words... $n');
       });
-      final words = parseCrossWords(text);
-      if (words.isEmpty) throw Exception(ko ? '낱말을 받지 못했습니다' : 'No words');
-      p.words
-        ..clear()
-        ..addAll(words);
-      _changed();
-      setState(() {
-        board = layoutCross(p.words);
-        message = ko ? '낱말 후보 ${words.length}개 가운데 ${board.placed.length}개가 판에 들어갔습니다.' : '${board.placed.length} of ${words.length} placed.';
-      });
+      final cores = parseCrossWords(text);
+      if (cores.isEmpty) throw Exception(ko ? '낱말을 받지 못했습니다' : 'No words');
+      await _connect(numbered, cores);
     } catch (e) {
       if (mounted) setState(() => message = '${ko ? '낱말 고르기 실패' : 'Failed'}: $e');
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  /// 지금 목록으로 판 잇기 — 못 들어간 중심 낱말을 잇는 낱말을 더 찾는다
+  Future<void> connectNow() async {
+    final numbered = _numberedDraft();
+    if (numbered == null || p.words.isEmpty) return;
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      await _connect(numbered, [...p.words]);
+    } catch (e) {
+      if (mounted) setState(() => message = '${ko ? '판 잇기 실패' : 'Failed'}: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// 잇는 낱말을 최대 3번 받아 판을 잇고, 쓴 낱말만 남겨 설교 순서로 늘어놓는다
+  Future<void> _connect(String numbered, List<CrossWord> start) async {
+    final words = [...start];
+    var b = layoutCross(words);
+    for (var round = 1; round <= 3; round++) {
+      final missing = [for (final w in words) if (w.on && w.core && b.skipped.contains(w)) w];
+      if (missing.isEmpty && b.placed.length >= kCrossMinWords) break;
+      final (grid, need) = crossNeeds(b, words);
+      if (mounted) setState(() => busyText = ko ? '판을 잇는 낱말을 찾는 중... ($round/3)' : 'Finding linking words... ($round/3)');
+      final text = await crossBridgeWords(numbered, widget.passage, widget.title, widget.bible, grid, need,
+          [for (final w in words) CrossWord.cleanWord(w.word)], null);
+      final have = {for (final w in words) CrossWord.cleanWord(w.word)};
+      final useful = {...grid, ...need};
+      for (final w in parseCrossWords(text, core: false)) {
+        // 판이나 이어야 할 글자를 하나라도 가진 낱말만
+        if (have.add(CrossWord.cleanWord(w.word)) && w.letters.length >= 2 && w.letters.any(useful.contains)) words.add(w);
+      }
+      b = layoutCross(words);
+    }
+    // 판에 쓴 낱말 + 못 들어간 중심 낱말만 남기고, 단락 순서로 (같은 단락은 중심 낱말 먼저)
+    final used = {for (final pl in b.placed) pl.w};
+    final keep = [for (final w in words) if (used.contains(w) || (w.core && w.on) || !w.on) w];
+    final order = {for (var i = 0; i < keep.length; i++) keep[i]: i};
+    keep.sort((x, y) {
+      final px = x.para > 0 ? x.para : 1 << 20, py = y.para > 0 ? y.para : 1 << 20;
+      if (px != py) return px.compareTo(py);
+      if (x.core != y.core) return x.core ? -1 : 1;
+      return order[x]!.compareTo(order[y]!);
+    });
+    p.words
+      ..clear()
+      ..addAll(keep);
+    _changed();
+    if (!mounted) return;
+    setState(() {
+      board = layoutCross(p.words);
+      final cores = p.words.where((w) => w.core && w.on).length;
+      final coresIn = board.placed.where((pl) => pl.w.core).length;
+      final links = board.placed.length - coresIn;
+      message = ko
+          ? '중심 낱말 $cores개 가운데 $coresIn개를 잇는 낱말 $links개로 이어 판 하나를 만들었습니다.${coresIn < cores ? ' 못 들어간 낱말은 [판 잇기]로 다시 찾아볼 수 있습니다.' : ''}'
+          : '$coresIn of $cores key words linked with $links linking words.';
+    });
   }
 
   void addWord() {
@@ -201,6 +262,7 @@ class CrossViewState extends State<CrossView> {
             ),
             child: Text(busy ? busyText : (ko ? '원고에서 낱말 고르기' : 'Pick words from sermon')),
           ),
+          SmallButton(key: const ValueKey('cross-connect'), label: ko ? '판 잇기' : 'Link board', onPressed: busy || p.words.isEmpty ? null : connectNow),
           SmallButton(key: const ValueKey('cross-add'), label: ko ? '+ 낱말' : '+ Word', onPressed: busy ? null : addWord),
           SmallButton(key: const ValueKey('cross-style'), label: ko ? '모양' : 'Style', onPressed: editStyle),
           SmallButton(
@@ -226,7 +288,7 @@ class CrossViewState extends State<CrossView> {
               padding: const EdgeInsets.symmetric(vertical: 30),
               child: Text(
                 ko
-                    ? '설교문작성 탭의 원고에서 낱말을 골라 십자말풀이를 만듭니다.\n[원고에서 낱말 고르기]를 누르거나 [+ 낱말]로 직접 넣으세요.\n낱말 목록 순서가 설교 순서이고, 번호도 그 순서로 붙습니다.'
+                    ? '설교문작성 탭의 원고에서 중심 낱말을 고르고, 그 낱말들을 잇는 낱말을 더해 하나로 이어진 판을 만듭니다.\n[원고에서 낱말 고르기]를 누르거나 [+ 낱말]로 직접 넣으세요.\n낱말 목록 순서가 설교 순서이고, 번호도 그 순서로 붙습니다.'
                     : 'Build a sermon crossword from your manuscript.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, height: 1.7, color: c.textMuted),
@@ -235,7 +297,7 @@ class CrossViewState extends State<CrossView> {
           else ...[
             Text(
               ko
-                  ? '판 ${board.rows}×${board.cols} · ${board.placed.length}개 들어감${skipped.isEmpty ? '' : ' · ${skipped.length}개 못 들어감'} (한 판에 $kCrossMaxWords개까지)'
+                  ? '판 ${board.rows}×${board.cols} · ${board.placed.length}개 들어감 (중심 ${board.placed.where((pl) => pl.w.core).length} · 잇는 ${board.placed.where((pl) => !pl.w.core).length})${skipped.where((w) => w.core).isEmpty ? '' : ' · 중심 낱말 ${skipped.where((w) => w.core).length}개 못 들어감'}'
                   : '${board.rows}×${board.cols} · ${board.placed.length} placed',
               style: TextStyle(fontSize: 12, color: c.textMuted),
             ),
@@ -264,7 +326,7 @@ class CrossViewState extends State<CrossView> {
 }
 
 /// AI 글 → 낱말 목록
-List<CrossWord> parseCrossWords(String text) {
+List<CrossWord> parseCrossWords(String text, {bool core = true}) {
   final a = text.indexOf('{'), b = text.lastIndexOf('}');
   if (a < 0 || b <= a) return [];
   try {
@@ -275,7 +337,13 @@ List<CrossWord> parseCrossWords(String text) {
     return [
       for (final w in list)
         if (w is Map && CrossWord.cleanWord('${w['word'] ?? ''}').isNotEmpty && seen.add(CrossWord.cleanWord('${w['word']}')))
-          CrossWord(word: CrossWord.cleanWord('${w['word']}'), clue: '${w['clue'] ?? ''}'.trim(), point: '${w['point'] ?? ''}'.trim()),
+          CrossWord(
+            word: CrossWord.cleanWord('${w['word']}'),
+            clue: '${w['clue'] ?? ''}'.trim(),
+            point: '${w['point'] ?? ''}'.trim(),
+            core: core,
+            para: w['para'] is num ? (w['para'] as num).toInt() : (int.tryParse('${w['para']}') ?? 0),
+          ),
     ];
   } catch (_) {
     return [];
@@ -352,7 +420,7 @@ class _WordRowState extends State<_WordRow> {
             ? '${pl.across ? (ko ? '가로' : 'A') : (ko ? '세로' : 'D')} ${pl.number}'
             : w.letters.length < 2
                 ? (ko ? '두 글자 이상' : '2+ letters')
-                : (widget.skipped ? (ko ? '판에 못 들어감' : 'not placed') : '');
+                : (widget.skipped ? (w.core ? (ko ? '판에 못 들어감' : 'not placed') : (ko ? '판에 안 씀' : 'unused')) : '');
     return Opacity(
       opacity: w.on ? 1 : 0.5,
       child: Container(
@@ -375,7 +443,7 @@ class _WordRowState extends State<_WordRow> {
               },
             ),
             SizedBox(
-              width: 70,
+              width: 92,
               child: Text(status,
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: pl != null ? c.accent : AppColors.danger.withValues(alpha: 0.8))),
             ),
@@ -389,6 +457,24 @@ class _WordRowState extends State<_WordRow> {
                   w.word = v;
                   widget.onChanged(true);
                 },
+              ),
+            ),
+            const SizedBox(width: 6),
+            // 중심 낱말 / 잇는 낱말 바꾸기
+            InkWell(
+              onTap: () {
+                w.core = !w.core;
+                widget.onToggle();
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: w.core ? c.accentLight : Colors.transparent,
+                  border: Border.all(color: w.core ? c.accent : c.border),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(w.core ? (ko ? '중심 낱말' : 'Key') : (ko ? '잇는 낱말' : 'Link'),
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: w.core ? c.accent : c.textMuted)),
               ),
             ),
             const Spacer(),
